@@ -245,10 +245,109 @@ def _dohvati_admin_lozinku() -> str:
                 return str(st.secrets[klj]).strip()
     except Exception:
         pass
-    env_p = os.environ.get("ADMIN_LOZINKA", "").strip()
-    return env_p if env_p else "admin123"
+    return ""
 
 
+
+
+
+def _gemini_ocr_iz_slike(file_bytes: bytes, filename: str, lis_nazivi: list) -> dict:
+    """
+    Poziva Gemini Vision REST API radi kompletnog i preciznog OCR očitanja
+    svih redova laboratorijskog nalaza (hematologija, biohemija, urin itd.) i vraća
+    {"tekst": "...", "parametri": {...}}.
+    """
+    api_key = ""
+    try:
+        for k_s in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            if k_s in st.secrets and str(st.secrets[k_s]).strip():
+                api_key = str(st.secrets[k_s]).strip()
+                break
+    except Exception:
+        pass
+    if not api_key:
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
+    if not api_key:
+        return {"tekst": "", "parametri": {}}
+
+    ext = (filename or "").lower().rsplit(".", 1)[-1] if "." in (filename or "") else "jpg"
+    mime_map = {
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+        "webp": "image/webp",
+        "pdf": "application/pdf",
+    }
+    mime_type = mime_map.get(ext, "image/jpeg")
+
+    import base64 as _b64
+    import json as _json
+    import requests as _req
+
+    b64_data = _b64.b64encode(file_bytes).decode("ascii")
+    lista_str = ", ".join(str(x) for x in (lis_nazivi or []))
+    prompt_txt = (
+        "Ti si vrhunski medicinski OCR i laboratorijski asistent. Pažljivo pregledaj ceo dokument/sliku "
+        "od vrha do dna i očitaj SVE laboratorijske parametre i njihove tačne numeričke vrednosti "
+        "(kolona Rezultat / Vrednost, ignoriši referentne opsege i oznake L/H/niske/visoke osim kao pomoć pri čitanju decimale). "
+        "Ne preskači nijedan redak iz hematologije, biohemije, koagulacije, hormona, elektrolita ili urina! "
+        "Posebno pazi na decimale (npr. 9.5, 67.2, 6.37, 0.060, 3.81, 115, 0.36, 94.1, 3.7, 135, 18.6) i razlikuj % od # (apsolutni broj). "
+        f"Kada je moguće, koristi tačne nazive iz ovog LIS spiska: [{lista_str}]. "
+        "Takođe u polje 'tekst' prepiši sve očitane stavke red po red (Parametar: Vrednost). "
+        "Odgovori ISKLJUČIVO validnim JSON objektom oblika:\n"
+        '{"tekst": "Parametar 1: 9.5\nParametar 2: 115", "parametri": {"NazivParametra": 12.34}}'
+    )
+
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt_txt},
+                    {"inline_data": {"mime_type": mime_type, "data": b64_data}},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.0,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 4096,
+        },
+    }
+
+    for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            resp = _req.post(url, json=payload, timeout=45)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            cands = data.get("candidates") or []
+            if not cands:
+                continue
+            parts = ((cands[0].get("content") or {}).get("parts")) or []
+            raw_txt = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+            if raw_txt.startswith("```"):
+                raw_txt = raw_txt.strip("`").replace("json", "", 1).strip()
+            parsed = _json.loads(raw_txt)
+            if isinstance(parsed, dict):
+                out_p = {}
+                for k_p, v_p in (parsed.get("parametri") or {}).items():
+                    try:
+                        fv = float(str(v_p).replace(",", ".").strip())
+                        if fv > 0:
+                            kanon_naziv = normalizuj_naziv_parametra(str(k_p))
+                            # Čuvamo 3 decimale ako je vrednost mala (npr. 0.060), inače 2 decimale
+                            out_p[kanon_naziv] = round(fv, 3) if fv < 0.1 else round(fv, 2)
+                    except Exception:
+                        pass
+                if out_p:
+                    return {
+                        "tekst": str(parsed.get("tekst") or "").strip(),
+                        "parametri": out_p,
+                    }
+        except Exception:
+            continue
+    return {"tekst": "", "parametri": {}}
 
 
 def _pripremi_tabelu_parametara_za_pdf(uneseni_params: dict, rezultat_dict: dict) -> list:
@@ -1098,25 +1197,51 @@ with rezim_tabs[0]:
                 key="glavni_nalaz_upload",
             )
         with col_up2:
-            st.write("")
-            st.write("")
+            koristi_gemini_ocr = st.checkbox(
+                "✨ Koristi Gemini AI OCR za slike/PDF",
+                value=True,
+                help="Kada je podešen GEMINI_API_KEY u Secrets, Gemini vizuelno očitava sliku nalaza pre učitavanja u parametre.",
+                key="chk_koristi_gemini_ocr",
+            )
             pokreni_ocr = st.button("🔍 Očitaj parametre iz dokumenta", type="primary", use_container_width=True)
 
-        if uploaded_files and pokreni_ocr:
-            with st.spinner("Očitavam laboratorijski nalaz i usklađujem LIS nazive parametara..."):
+        potpis_uploada = ""
+        if uploaded_files:
+            potpis_uploada = "|".join(f"{uf.name}:{uf.size}" for uf in uploaded_files)
+        auto_okidac = bool(
+            uploaded_files
+            and koristi_gemini_ocr
+            and potpis_uploada
+            and st.session_state.get("poslednji_auto_ocr_potpis") != potpis_uploada
+        )
+
+        if uploaded_files and (pokreni_ocr or auto_okidac):
+            if auto_okidac:
+                st.session_state["poslednji_auto_ocr_potpis"] = potpis_uploada
+            with st.spinner("Gemini / OCR očitava dokument i usklađuje LIS nazive parametara..."):
                 svi_tekstovi = []
+                prepoznati = {}
+                lis_kljucevi = list(LIS_PARAMETRI_REF.keys()) if isinstance(LIS_PARAMETRI_REF, dict) else []
                 for uf in uploaded_files:
                     fb = uf.read()
-                    txt_deo = ekstraktuj_tekst_iz_fajla(fb, uf.name)
-                    if txt_deo:
-                        svi_tekstovi.append(f"--- {uf.name} ---\n{txt_deo}")
+                    gem_res = {"tekst": "", "parametri": {}}
+                    if koristi_gemini_ocr:
+                        gem_res = _gemini_ocr_iz_slike(fb, uf.name, lis_kljucevi)
+                    if gem_res.get("parametri"):
+                        prepoznati.update(gem_res["parametri"])
+                        if gem_res.get("tekst"):
+                            svi_tekstovi.append(f"--- {uf.name} (Gemini OCR) ---\n{gem_res['tekst']}")
+                    else:
+                        txt_deo = ekstraktuj_tekst_iz_fajla(fb, uf.name)
+                        if txt_deo:
+                            svi_tekstovi.append(f"--- {uf.name} ---\n{txt_deo}")
+                            sirovi_parsirani = parsiraj_parametre_iz_teksta(txt_deo)
+                            for k_raw, v_raw in sirovi_parsirani.items():
+                                kanon_k = normalizuj_naziv_parametra(k_raw)
+                                prepoznati[kanon_k] = float(v_raw)
+
                 sirovi_tekst = "\n\n".join(svi_tekstovi)
                 st.session_state["ocr_sirovi_tekst"] = sirovi_tekst
-                sirovi_parsirani = parsiraj_parametre_iz_teksta(sirovi_tekst)
-                prepoznati = {}
-                for k_raw, v_raw in sirovi_parsirani.items():
-                    kanon_k = normalizuj_naziv_parametra(k_raw)
-                    prepoznati[kanon_k] = round(float(v_raw), 2)
 
                 st.session_state["ocr_vrednosti"].clear()
                 st.session_state["ocr_vrednosti"].update(prepoznati)
@@ -1124,12 +1249,12 @@ with rezim_tabs[0]:
                     if k_state.startswith("param_"):
                         del st.session_state[k_state]
                 for p_naziv, p_val in prepoznati.items():
-                    st.session_state[f"param_{p_naziv}"] = round(float(p_val), 2)
+                    st.session_state[f"param_{p_naziv}"] = float(p_val)
 
                 if prepoznati:
-                    st.success(f"✅ Uspešno prepoznato i usklađeno **{len(prepoznati)}** parametara prema LIS nazivima!")
+                    st.success(f"✅ Uspešno prepoznato i učitano **{len(prepoznati)}** parametara prema LIS nazivima!")
                     st.rerun()
-                else:
+                elif pokreni_ocr:
                     st.warning("⚠️ Nije automatski prepoznat nijedan parametar. Proverite kvalitet slike ili unesite vrednosti ručno u Koraku 2.")
 
         if st.session_state["ocr_vrednosti"]:
@@ -1171,6 +1296,8 @@ with rezim_tabs[0]:
             with st.expander("Prikaži očitan sirovi tekst sa nalaza"):
                 st.text(st.session_state["ocr_sirovi_tekst"])
 
+    if st.session_state.get("ocr_status_poruka"):
+        st.success(st.session_state["ocr_status_poruka"])
     st.subheader("🧪 KORAK 2: Unos i provera parametara krvi i urina (LIS standard)")
     st.caption("Nazivi, jedinice i referentni opsezi usklađeni su sa LIS laboratorijskim izveštajem. Ostavite **0.00** za parametre koje niste radili.")
 
@@ -1713,7 +1840,8 @@ with rezim_tabs[4]:
             adm_pass = st.text_input("Administratorska lozinka / PIN:", type="password")
             adm_submit = st.form_submit_button("Prijavi se u Admin meni", type="primary")
             if adm_submit:
-                if adm_pass == _dohvati_admin_lozinku():
+                ispravna_sifra = _dohvati_admin_lozinku()
+                if ispravna_sifra and adm_pass == ispravna_sifra:
                     st.session_state["admin_ulogovan"] = True
                     st.success("Uspešno ste prijavljeni kao administrator.")
                     st.rerun()
