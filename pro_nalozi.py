@@ -64,6 +64,7 @@ def ucitaj_bazu_naloga() -> Dict[str, Any]:
                         baza["zahtevi_uplata"] = ucitano.get("zahtevi_uplata", [])
             except Exception:
                 pass
+        # Osiguraj podrazumevani status pristupa kod postojećih zapisa
         for em, nal in baza["nalozi"].items():
             if "status_pristupa" not in nal:
                 nal["status_pristupa"] = "approved"
@@ -251,7 +252,7 @@ def status_pristupa_naloga(nalog: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def dodeli_paket_nalogu(email: str, paket_kljuc: str, napomena: Optional[str] = None) -> Tuple[bool, str]:
+def dodeli_paket_nalogu(email: str, paket_kljuc: str) -> Tuple[bool, str]:
     if paket_kljuc not in PAKETI_PRO:
         return False, "Nepoznat paket."
     baza = ucitaj_bazu_naloga()
@@ -264,8 +265,6 @@ def dodeli_paket_nalogu(email: str, paket_kljuc: str, napomena: Optional[str] = 
     nalog["status_pristupa"] = "approved"
     if not nalog.get("odobren_datum"):
         nalog["odobren_datum"] = sada.isoformat()
-    if napomena is not None and napomena.strip():
-        nalog["napomena"] = napomena.strip()
 
     if paket["tip"] == "kredit":
         nalog["krediti"] = int(nalog.get("krediti", 0) or 0) + int(paket["krediti"])
@@ -342,50 +341,6 @@ def zabelezi_zahtev_za_uplatu(email: str, paket_kljuc: str, poziv_na_broj: str =
     return True, f"Prijavljena uplata za '{paket['naziv']}' ({paket['cena_rsd']} RSD). Šifra zahteva: {zahtev['id']}."
 
 
-def odobri_zahtev_za_uplatu(zahtev_id: str, napomena: str = "") -> Tuple[bool, str]:
-    baza = ucitaj_bazu_naloga()
-    zahtevi = baza.get("zahtevi_uplata", [])
-    zahtev = next((z for z in zahtevi if z.get("id") == zahtev_id), None)
-    if not zahtev:
-        return False, "Zahtev za uplatu nije pronađen."
-
-    email_c = (zahtev.get("email") or "").strip().lower()
-    paket_kljuc = zahtev.get("paket_kljuc", "")
-
-    if paket_kljuc in PAKETI_PRO:
-        ok, msg = dodeli_paket_nalogu(email_c, paket_kljuc, napomena=napomena or None)
-        if not ok:
-            return False, msg
-    else:
-        ok, msg = promeni_status_pristupa_korisnika(email_c, "approved", napomena=napomena or None)
-        if not ok:
-            return False, msg
-
-    zahtev["status"] = "odobreno"
-    zahtev["obradjeno_vreme"] = _sada().strftime("%d.%m.%Y. %H:%M")
-    if napomena.strip():
-        zahtev["napomena"] = napomena.strip()
-
-    sacuvaj_bazu_naloga(baza)
-    return True, f"Odobrena uplata {zahtev_id} i aktiviran nalog {email_c}."
-
-
-def odbij_zahtev_za_uplatu(zahtev_id: str, napomena: str = "") -> Tuple[bool, str]:
-    baza = ucitaj_bazu_naloga()
-    zahtevi = baza.get("zahtevi_uplata", [])
-    zahtev = next((z for z in zahtevi if z.get("id") == zahtev_id), None)
-    if not zahtev:
-        return False, "Zahtev za uplatu nije pronađen."
-
-    zahtev["status"] = "odbijeno"
-    zahtev["obradjeno_vreme"] = _sada().strftime("%d.%m.%Y. %H:%M")
-    if napomena.strip():
-        zahtev["napomena"] = napomena.strip()
-
-    sacuvaj_bazu_naloga(baza)
-    return True, f"Zahtev {zahtev_id} je označen kao odbijen."
-
-
 def potrosi_jedan_pristup_za_analizu(email: str) -> Tuple[bool, str]:
     email_c = (email or "").strip().lower()
     baza = ucitaj_bazu_naloga()
@@ -429,8 +384,12 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
                 "blocked": "⛔ Blokiran",
             }.get(str(nalog.get("status_pristupa", "pending")), "⏳ Na čekanju")
             st.success(
-                f"**Ustanova:** {nalog.get('naziv_ustanove')}\n\n"
-                f"**E-mail:** {nalog.get('email')}\n\n"
+                f"**Ustanova:** {nalog.get('naziv_ustanove')}
+
+"
+                f"**E-mail:** {nalog.get('email')}
+
+"
                 f"**Status naloga:** {st_oznaka} | **Urađeno analiza:** {nalog.get('ukupno_analiza', 0)}"
             )
             st_info = status_pristupa_naloga(nalog)
@@ -482,11 +441,23 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
         st.markdown("#### 💳 Cenovnik i kupovina pristupa")
         c1, c2, c3 = st.columns(3)
         with c1:
-            st.markdown("**1 analiza**\n\n### 500 RSD\n\n1 kredit za 1 kompletnu analizu i PDF.")
+            st.markdown("**1 analiza**
+
+### 500 RSD
+
+1 kredit za 1 kompletnu analizu i PDF.")
         with c2:
-            st.markdown("**Mesečni pristup**\n\n### 2.800 RSD\n\nAktivan pristup 30 dana.")
+            st.markdown("**Mesečni pristup**
+
+### 2.800 RSD
+
+Aktivan pristup 30 dana.")
         with c3:
-            st.markdown("**Godišnji pristup**\n\n### 24.000 RSD\n\nAktivan pristup 365 dana.")
+            st.markdown("**Godišnji pristup**
+
+### 24.000 RSD
+
+Aktivan pristup 365 dana.")
 
         if nalog:
             izbor_paketa = st.selectbox(
