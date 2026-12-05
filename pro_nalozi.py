@@ -653,10 +653,20 @@ def napravi_ips_podatke(iznos_rsd: int, naziv_paketa: str, email_ustanove: str =
     ro_raw = _ips_cist_tekst(poziv_na_broj or "", 35)
     ro_ips = "".join(ch for ch in ro_raw if ch.isalnum() or ch in ("-", "/"))[:35]
 
-    payload = (
-        f"K:PR|V:01|C:1|R:{racun_ips}|N:{primalac_ips}|"
-        f"I:{iznos_ips}|SF:289|S:{svrha_ips}|RO:{ro_ips}"
-    )
+    payload_parts = [
+        "K:PR",
+        "V:01",
+        "C:1",
+        f"R:{racun_ips}",
+        f"N:{primalac_ips}",
+        f"I:{iznos_ips}",
+        "SF:289",
+        f"S:{svrha_ips}",
+    ]
+    if ro_ips:
+        payload_parts.append(f"RO:{ro_ips}")
+
+    payload = "|".join(payload_parts)
     return {
         "primalac": primalac_prikaz,
         "primalac_ips": primalac_ips,
