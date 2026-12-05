@@ -264,6 +264,245 @@ def _pripremi_tabelu_parametara_za_pdf(uneseni_params: dict, rezultat_dict: dict
     return redovi
 
 
+def _escape_pdf_text(txt: str) -> str:
+    repl = {
+        "č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "dj",
+        "Č": "C", "Ć": "C", "Š": "S", "Ž": "Z", "Đ": "Dj",
+        "–": "-", "—": "-", "…": "...", "“": '"', "”": '"', "’": "'",
+    }
+    s = str(txt or "")
+    for k, v in repl.items():
+        s = s.replace(k, v)
+    s = s.encode("latin-1", errors="replace").decode("latin-1")
+    return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _generisi_pravi_pdf_sa_tabelom(
+    ime_pacijenta: str,
+    pol: str,
+    godine: int,
+    rezultat_analize: dict,
+    tabela_parametara: list,
+    simptomi: str = "",
+    visina_cm=None,
+    tezina_kg=None,
+    podaci_ustanove: dict = None,
+    napomena_lekara: str = "",
+) -> bytes:
+    ust = podaci_ustanove or {}
+    naziv_u = (ust.get("naziv") or "ANALIZA ZDRAVLJA PRO").strip()
+    adresa_u = (ust.get("adresa") or "").strip()
+    tel_u = (ust.get("telefon") or "").strip()
+
+    page_w, page_h = 595.28, 841.89
+    margin_x = 36.0
+    usable_w = page_w - 2 * margin_x
+
+    col_widths = [175.0, 75.0, 135.0, 60.0, usable_w - (175.0 + 75.0 + 135.0 + 60.0)]
+    col_x = [margin_x]
+    for w in col_widths[:-1]:
+        col_x.append(col_x[-1] + w)
+
+    pages_ops = []
+
+    def nova_stranica():
+        ops = []
+        ops.append(f"0.106 0.369 0.125 rg {margin_x:.2f} {page_h - 68:.2f} {usable_w:.2f} 42 re f")
+        ops.append("BT /F2 14 Tf 1 1 1 rg")
+        ops.append(f"{margin_x + 10:.2f} {page_h - 46:.2f} Td ({_escape_pdf_text(naziv_u)}) Tj")
+        ops.append("ET")
+        sub_parts = []
+        if adresa_u:
+            sub_parts.append(f"Adresa: {adresa_u}")
+        if tel_u:
+            sub_parts.append(f"Tel: {tel_u}")
+        sub_parts.append(f"Datum: {datetime.now().strftime('%d.%m.%Y. %H:%M')}")
+        ops.append("BT /F1 8.5 Tf 0.92 0.98 0.92 rg")
+        ops.append(f"{margin_x + 10:.2f} {page_h - 60:.2f} Td ({_escape_pdf_text(' | '.join(sub_parts))}) Tj")
+        ops.append("ET")
+        return ops, page_h - 86
+
+    ops, y = nova_stranica()
+
+    def proveri_prostor(potrebno_h: float):
+        nonlocal ops, y
+        if y - potrebno_h < 48:
+            pages_ops.append("\n".join(ops))
+            ops, y = nova_stranica()
+
+    pac_box_h = 44.0 if not (simptomi or "").strip() else 58.0
+    ops.append(f"0.95 0.97 0.95 rg 0.75 0.85 0.75 RG 0.8 w {margin_x:.2f} {y - pac_box_h:.2f} {usable_w:.2f} {pac_box_h:.2f} re B")
+    pac_linija1 = f"Pacijent: {ime_pacijenta or 'Nije navedeno'}   |   Pol: {pol}   |   Godine: {godine}"
+    if visina_cm:
+        pac_linija1 += f"   |   Visina: {visina_cm} cm"
+    if tezina_kg:
+        pac_linija1 += f"   |   Tezina: {tezina_kg} kg"
+    ops.append("BT /F2 9.5 Tf 0.10 0.14 0.10 rg")
+    ops.append(f"{margin_x + 10:.2f} {y - 16:.2f} Td ({_escape_pdf_text(pac_linija1)}) Tj")
+    ops.append("ET")
+    if (simptomi or "").strip():
+        simp_kratko = " ".join(str(simptomi).split())[:115]
+        ops.append("BT /F1 8.5 Tf 0.25 0.28 0.25 rg")
+        ops.append(f"{margin_x + 10:.2f} {y - 31:.2f} Td ({_escape_pdf_text('Tegobe / terapija: ' + simp_kratko)}) Tj")
+        ops.append("ET")
+    y -= (pac_box_h + 14.0)
+
+    ops.append("BT /F2 11 Tf 0.106 0.369 0.125 rg")
+    ops.append(f"{margin_x:.2f} {y:.2f} Td ({_escape_pdf_text('Laboratorijski parametri i referentne vrednosti')}) Tj")
+    ops.append("ET")
+    y -= 8.0
+
+    row_h = 20.0
+
+    def iscrtaj_zaglavlje_tabele():
+        nonlocal ops, y
+        ops.append(f"0.106 0.369 0.125 rg {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
+        ops.append("0.106 0.369 0.125 RG 0.6 w")
+        for idx_c, w_c in enumerate(col_widths):
+            ops.append(f"{col_x[idx_c]:.2f} {y - row_h:.2f} {w_c:.2f} {row_h:.2f} re S")
+        headers = ["Parametar", "Vrednost", "Referentni opseg", "Jedinica", "Status"]
+        ops.append("BT /F2 8.5 Tf 1 1 1 rg")
+        for idx_h, h_txt in enumerate(headers):
+            ops.append(f"{col_x[idx_h] + 5:.2f} {y - 13:.2f} Td ({_escape_pdf_text(h_txt)}) Tj")
+        ops.append("ET")
+        y -= row_h
+
+    iscrtaj_zaglavlje_tabele()
+
+    for r in tabela_parametara or []:
+        if y - row_h < 48:
+            pages_ops.append("\n".join(ops))
+            ops, y = nova_stranica()
+            iscrtaj_zaglavlje_tabele()
+
+        je_odst = bool(r.get("odstupanje"))
+        if je_odst:
+            ops.append(f"0.992 0.898 0.898 rg {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
+            ops.append("0.85 0.35 0.35 RG 0.6 w")
+            for idx_c, w_c in enumerate(col_widths):
+                ops.append(f"{col_x[idx_c]:.2f} {y - row_h:.2f} {w_c:.2f} {row_h:.2f} re S")
+            font_use = "/F2"
+            txt_color = "0.72 0.08 0.08 rg"
+        else:
+            ops.append(f"1 1 1 rg {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
+            ops.append("0.80 0.83 0.80 RG 0.5 w")
+            for idx_c, w_c in enumerate(col_widths):
+                ops.append(f"{col_x[idx_c]:.2f} {y - row_h:.2f} {w_c:.2f} {row_h:.2f} re S")
+            font_use = "/F1"
+            txt_color = "0.12 0.14 0.16 rg"
+
+        vals = [
+            str(r.get("parametar", ""))[:32],
+            str(r.get("vrednost", ""))[:12],
+            str(r.get("referentni_opseg", ""))[:24],
+            str(r.get("jedinica", ""))[:11],
+            ("ODSTUPANJE: " + str(r.get("status", "")))[:24] if je_odst else str(r.get("status", "U opsegu"))[:22],
+        ]
+        ops.append(f"BT {font_use} 8 Tf {txt_color}")
+        for idx_v, v_txt in enumerate(vals):
+            ops.append(f"{col_x[idx_v] + 5:.2f} {y - 13:.2f} Td ({_escape_pdf_text(v_txt)}) Tj")
+        ops.append("ET")
+        y -= row_h
+
+    if not tabela_parametara:
+        ops.append(f"1 1 1 rg 0.80 0.83 0.80 RG 0.5 w {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re B")
+        ops.append("BT /F1 8.5 Tf 0.3 0.3 0.3 rg")
+        ops.append(f"{margin_x + 8:.2f} {y - 13:.2f} Td ({_escape_pdf_text('Nema unetih parametara.')}) Tj")
+        ops.append("ET")
+        y -= row_h
+
+    y -= 12.0
+
+    if (napomena_lekara or "").strip():
+        redovi_nap = []
+        for lin in str(napomena_lekara).splitlines():
+            lin_s = lin.strip()
+            if not lin_s:
+                continue
+            while len(lin_s) > 95:
+                redovi_nap.append(lin_s[:95])
+                lin_s = lin_s[95:]
+            redovi_nap.append(lin_s)
+        box_h = 22.0 + len(redovi_nap) * 12.0
+        proveri_prostor(box_h + 10.0)
+        ops.append(f"0.95 0.98 0.94 rg 0.25 0.55 0.28 RG 0.8 w {margin_x:.2f} {y - box_h:.2f} {usable_w:.2f} {box_h:.2f} re B")
+        ops.append("BT /F2 9.5 Tf 0.106 0.369 0.125 rg")
+        ops.append(f"{margin_x + 8:.2f} {y - 14:.2f} Td ({_escape_pdf_text('Napomena lekara / laboranta:')}) Tj")
+        ops.append("ET")
+        cur_y = y - 27.0
+        ops.append("BT /F1 8.5 Tf 0.15 0.18 0.15 rg")
+        for r_n in redovi_nap:
+            ops.append(f"{margin_x + 8:.2f} {cur_y:.2f} Td ({_escape_pdf_text(r_n)}) Tj")
+            cur_y -= 12.0
+        ops.append("ET")
+        y -= (box_h + 12.0)
+
+    kontrola_str = str((rezultat_analize or {}).get("datum_kontrole", "")).strip()
+    odst_broj = len((rezultat_analize or {}).get("odstupanja", []))
+    proveri_prostor(34.0)
+    rez_linija = f"Ukupno odstupanja: {odst_broj}" + (f"   |   Predlozena kontrola: {kontrola_str}" if kontrola_str else "")
+    ops.append("BT /F2 9 Tf 0.20 0.22 0.20 rg")
+    ops.append(f"{margin_x:.2f} {y - 12:.2f} Td ({_escape_pdf_text(rez_linija)}) Tj")
+    ops.append("ET")
+
+    pages_ops.append("\n".join(ops))
+
+    catalog_id = 1
+    pages_id = 2
+    font1_id = 3
+    font2_id = 4
+    next_obj_id = 5
+
+    page_obj_ids = []
+    content_obj_ids = []
+    for p_ops in pages_ops:
+        c_id = next_obj_id
+        p_id = next_obj_id + 1
+        next_obj_id += 2
+        content_obj_ids.append((c_id, p_ops))
+        page_obj_ids.append(p_id)
+
+    obj_map = {}
+    obj_map[catalog_id] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>"
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+    obj_map[pages_id] = f"<< /Type /Pages /Kids [ {kids_str} ] /Count {len(page_obj_ids)} >>"
+    obj_map[font1_id] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    obj_map[font2_id] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+
+    for idx_p, (c_id, p_ops) in enumerate(content_obj_ids):
+        p_id = page_obj_ids[idx_p]
+        stream_bytes = p_ops.encode("latin-1", errors="replace")
+        obj_map[c_id] = f"<< /Length {len(stream_bytes)} >>\nstream\n{p_ops}\nendstream"
+        obj_map[p_id] = (
+            f"<< /Type /Page /Parent {pages_id} 0 R "
+            f"/MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
+            f"/Resources << /Font << /F1 {font1_id} 0 R /F2 {font2_id} 0 R >> >> "
+            f"/Contents {c_id} 0 R >>"
+        )
+
+    pdf_parts = ["%PDF-1.4\n"]
+    offsets = {}
+    cur_len = len(pdf_parts[0].encode("latin-1"))
+
+    for obj_id in sorted(obj_map.keys()):
+        offsets[obj_id] = cur_len
+        body = f"{obj_id} 0 obj\n{obj_map[obj_id]}\nendobj\n"
+        pdf_parts.append(body)
+        cur_len += len(body.encode("latin-1"))
+
+    xref_pos = cur_len
+    max_id = max(obj_map.keys())
+    xref_lines = [f"xref\n0 {max_id + 1}\n", "0000000000 65535 f \n"]
+    for i in range(1, max_id + 1):
+        off = offsets.get(i, 0)
+        xref_lines.append(f"{off:010d} 00000 n \n")
+    xref_str = "".join(xref_lines)
+    trailer_str = f"trailer\n<< /Size {max_id + 1} /Root {catalog_id} 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
+
+    full_pdf = "".join(pdf_parts) + xref_str + trailer_str
+    return full_pdf.encode("latin-1", errors="replace")
+
+
 def stilizuj_red_odstupanja(row):
     status = str(row.get("Status", row.get("Novi status", "")))
     if status and status != "U referentnom opsegu":
