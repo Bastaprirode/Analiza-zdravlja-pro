@@ -21,6 +21,10 @@ from analiza_engine import (
     SMBK_KATALOG,
     SIMPTOMI_VODIC,
 )
+from informativne_smernice_baza import (
+    PROSIRENE_SMERNICE_OBLASTI,
+    odaberi_relevantne_smernice,
+)
 
 try:
     from vezbe_lokomotorni import (
@@ -1231,6 +1235,11 @@ with rezim_tabs[0]:
                         rezultat_analize=rezultat_novi,
                         tip_zapisa="analiza_i_pregled",
                     )
+                rezultat_novi["suplementi_i_lekovi"] = odaberi_relevantne_smernice(
+                    uneseni_parametri=uneseni_parametri,
+                    odstupanja=rezultat_novi.get("odstupanja", []),
+                    simptomi=simptomi,
+                )
                 st.session_state["poslednji_rezultat_analize"] = {
                     "rezultat": rezultat_novi,
                     "uneseni_parametri": dict(uneseni_parametri),
@@ -1390,14 +1399,28 @@ with rezim_tabs[0]:
                 for db_item in rezultat["sqlite_dodaci"]:
                     st.markdown(f"- **{db_item['izvor']}:** {db_item['sadrzaj']}")
 
-        sup_lek_ui = rezultat.get("suplementi_i_lekovi")
+        sup_lek_ui = rezultat.get("suplementi_i_lekovi") or odaberi_relevantne_smernice(
+            uneseni_parametri=analizirani_params,
+            odstupanja=rezultat.get("odstupanja", []),
+            simptomi=simptomi,
+        )
         if isinstance(sup_lek_ui, dict) and sup_lek_ui.get("oblasti"):
-            st.markdown("### 💊 Informativne smernice: dijetetski suplementi i grupe lekova")
+            st.markdown("### 💊 Informativne smernice: dijetetski suplementi i grupe lekova (24 kliničke oblasti)")
             st.warning(f"⚠️ **{sup_lek_ui.get('upozorenje', '')}**")
-            for obl_ui in sup_lek_ui["oblasti"]:
-                with st.expander(f"📌 {obl_ui['oblast']}", expanded=False):
+            prikazi_sve_smernice = st.checkbox(
+                f"Prikaži svih {len(PROSIRENE_SMERNICE_OBLASTI)} kliničkih oblasti (inače su prikazane prioritetne za ovaj nalaz/simptome)",
+                value=False,
+                key="chk_prikazi_sve_smernice_24",
+            )
+            lista_za_prikaz_smernica = (
+                sup_lek_ui.get("sve_oblasti", PROSIRENE_SMERNICE_OBLASTI)
+                if prikazi_sve_smernice
+                else sup_lek_ui["oblasti"]
+            )
+            for idx_sm, obl_ui in enumerate(lista_za_prikaz_smernica):
+                with st.expander(f"📌 {obl_ui['oblast']}", expanded=(idx_sm == 0 and not prikazi_sve_smernice)):
                     if obl_ui.get("suplementi"):
-                        st.markdown("**Dijetetetski suplementi (informativno):**")
+                        st.markdown("**Dijetetski suplementi i ciljana podrška (informativno):**")
                         for s_u in obl_ui["suplementi"]:
                             st.markdown(f"- {s_u}")
                     if obl_ui.get("grupe_lekova"):
