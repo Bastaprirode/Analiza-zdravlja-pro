@@ -503,7 +503,10 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
             if os.path.exists("ips_qr.png"):
                 st.image("ips_qr.png", caption="IPS QR kod za uplatu (primalac: Dragan Ljubisavljević, račun: 265-0000000658639-41)", width=190)
 
-            st.caption("Nakon uplate iznosa izabranog paketa kliknite ispod da evidentirate uplatu (ili kontaktirajte 063/252-441 / draganipriroda@gmail.com za brzu aktivaciju).")
+            st.markdown(
+                "**Uputstvo za uplatu:** Skenirajte IPS QR kod ili uplatite iznos izabranog paketa, upišite e-mail ustanove ili šifru uplate u **Poziv na broj**, pa kliknite dugme ispod da evidentirate zahtev. "
+                "Za brzu aktivaciju dostupni su **063/252-441** i **draganipriroda@gmail.com**."
+            )
             if st.button("📩 Evidentiraj uplatu i zatraži aktivaciju paketa", type="primary", use_container_width=True, key="btn_zatrazi_paket"):
                 ok, msg = zabelezi_zahtev_za_uplatu(nalog["email"], izbor_paketa, poziv_br)
                 if ok:
@@ -521,3 +524,37 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
             "telefon": nalog.get("telefon", ""),
         }
     return {}
+
+
+def eksportuj_bazu_json() -> str:
+    baza = ucitaj_bazu_naloga()
+    return json.dumps(baza, ensure_ascii=False, indent=2)
+
+
+def importuj_bazu_json(sadrzaj_json: str, zameni_postojece: bool = False) -> Tuple[bool, str]:
+    try:
+        podaci = json.loads(sadrzaj_json)
+    except Exception as e:
+        return False, f"Neispravan JSON format: {e}"
+    if not isinstance(podaci, dict) or "nalozi" not in podaci:
+        return False, "JSON fajl nema očekivanu strukturu baze naloga ('nalozi')."
+
+    baza = ucitaj_bazu_naloga()
+    uvoz_nalozi = podaci.get("nalozi", {})
+    uvoz_zahtevi = podaci.get("zahtevi_uplata", [])
+    if not isinstance(uvoz_nalozi, dict) or not isinstance(uvoz_zahtevi, list):
+        return False, "Podaci u JSON fajlu nisu ispravnog tipa."
+
+    if zameni_postojece:
+        baza["nalozi"] = uvoz_nalozi
+        baza["zahtevi_uplata"] = uvoz_zahtevi
+    else:
+        for em, nal in uvoz_nalozi.items():
+            baza["nalozi"][em] = nal
+        postojece_id = {z.get("id") for z in baza.get("zahtevi_uplata", []) if z.get("id")}
+        for z in uvoz_zahtevi:
+            if not z.get("id") or z.get("id") not in postojece_id:
+                baza["zahtevi_uplata"].append(z)
+
+    sacuvaj_bazu_naloga(baza)
+    return True, f"Uspešno uvezeno {len(uvoz_nalozi)} naloga i {len(uvoz_zahtevi)} zahteva za uplate."

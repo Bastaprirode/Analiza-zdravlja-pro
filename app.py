@@ -54,6 +54,8 @@ try:
         obrisi_nalog_korisnika,
         odobri_zahtev_za_uplatu,
         odbij_zahtev_za_uplatu,
+        eksportuj_bazu_json,
+        importuj_bazu_json,
     )
 except Exception:
     PAKETI_PRO = {
@@ -107,6 +109,12 @@ except Exception:
         return False, "Modul pro_nalozi nije dostupan."
 
     def odbij_zahtev_za_uplatu(_zahtev_id: str, napomena: str = ""):
+        return False, "Modul pro_nalozi nije dostupan."
+
+    def eksportuj_bazu_json():
+        return '{"nalozi": {}, "zahtevi_uplata": []}'
+
+    def importuj_bazu_json(_s: str, zameni_postojece: bool = False):
         return False, "Modul pro_nalozi nije dostupan."
 
 
@@ -862,10 +870,6 @@ with rezim_tabs[4]:
     st.subheader("🛡️ Administrativni meni — Evidencija korisnika i odobravanje pristupa")
 
     if not st.session_state["admin_ulogovan"]:
-        st.info(
-            "Unesite administratorsku lozinku / PIN za pristup evidenciji korisnika, pregledu uplata i odobravanju pristupa "
-            "(podrazumevano: `admin123`, ili vrednost `ADMIN_LOZINKA` / `PRO_ADMIN_PIN` iz `st.secrets`)."
-        )
         with st.form("admin_login_form"):
             adm_pass = st.text_input("Administratorska lozinka / PIN:", type="password")
             adm_submit = st.form_submit_button("Prijavi se u Admin meni", type="primary")
@@ -1063,6 +1067,33 @@ with rezim_tabs[4]:
                         ok_u, msg_u = obrisi_nalog_korisnika(izabrani_email)
                         st.warning(msg_u) if ok_u else st.error(msg_u)
                         st.rerun()
+
+
+        with st.expander("💾 Rezervna kopija baze naloga i uplata (JSON izvoz / uvoz)", expanded=False):
+            st.caption(
+                "Na Streamlit Cloud-u lokalni JSON fajl može biti resetovan pri ponovnom pokretanju aplikacije. "
+                "Preuzmite JSON kopiju baze i po potrebi je ponovo uvezite jednim klikom."
+            )
+            bc_exp, bc_imp = st.columns(2)
+            with bc_exp:
+                st.download_button(
+                    label="⬇️ Preuzmi JSON kopiju baze",
+                    data=eksportuj_bazu_json(),
+                    file_name=f"pro_nalozi_baza_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
+                    mime="application/json",
+                    use_container_width=True,
+                    key="btn_export_baza_json",
+                )
+            with bc_imp:
+                up_baza_file = st.file_uploader("Uvezi JSON kopiju baze", type=["json"], key="upload_baza_json")
+                zameni_bazu = st.checkbox("Zameni postojeće podatke umesto spajanja", value=False, key="chk_zameni_bazu")
+                if up_baza_file is not None and st.button("⬆️ Uvezi bazu iz fajla", key="btn_import_baza_json", use_container_width=True):
+                    ok_b, msg_b = importuj_bazu_json(up_baza_file.getvalue().decode("utf-8"), zameni_postojece=zameni_bazu)
+                    if ok_b:
+                        st.success(msg_b)
+                        st.rerun()
+                    else:
+                        st.error(msg_b)
 
 # ---------------------------------------------------------
 # TRAJNI REKLAMNI BLOK ZA PROIZVODE SA SMBK.RS
