@@ -891,19 +891,42 @@ def _build_qr_matrix(data_bytes: bytes) -> list:
     return best_grid
 
 
+def _ips_cist_tekst(s: str, max_len: int) -> str:
+    repl = {
+        "č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "d",
+        "Č": "C", "Ć": "C", "Š": "S", "Ž": "Z", "Đ": "D",
+    }
+    txt = str(s or "")
+    for k, v in repl.items():
+        txt = txt.replace(k, v)
+    txt = txt.replace("|", " ").replace("(", " ").replace(")", " ")
+    txt = "".join(ch for ch in txt if ord(ch) < 128)
+    txt = " ".join(txt.split()).strip()
+    return txt[:max_len]
+
+
 def napravi_ips_podatke(iznos_rsd: int, naziv_paketa: str, email_ustanove: str = "", poziv_na_broj: str = "") -> dict:
-    import io as _io
     racun_prikaz = "265-0000006586394-16"
     racun_ips = "265000000658639416"
-    primalac_ips = "DRAGAN LJUBISAVLJEVIC JAGODINA"
     primalac_prikaz = "Dragan Ljubisavljević Jagodina"
+    primalac_ips = _ips_cist_tekst("DRAGAN LJUBISAVLJEVIC JAGODINA", 70)
     iznos_int = int(iznos_rsd)
     iznos_ips = f"RSD{iznos_int},00"
-    svrha_raw = f"{naziv_paketa} ({email_ustanove})" if email_ustanove else f"ANALIZA ZDRAVLJA PRO - {naziv_paketa}"
-    svrha_ips = svrha_raw.replace("|", " ").strip()[:35]
-    ro_raw = (poziv_na_broj or email_ustanove or "00").replace("|", " ").strip()
-    ro_ips = "".join(ch for ch in ro_raw if ch.isalnum() or ch in ("-", "/"))[:35] or "00"
-    payload = f"K:PR|V:01|C:1|R:{racun_ips}|N:{primalac_ips}|I:{iznos_ips}|SF:289|S:{svrha_ips}|RO:{ro_ips}"
+
+    oznaka_paketa = {
+        500: "1 ANALIZA",
+        2800: "MESECNI PRISTUP 30 DANA",
+        24000: "GODISNJI PRISTUP 365 DANA",
+    }.get(iznos_int, _ips_cist_tekst(naziv_paketa, 25))
+    svrha_ips = _ips_cist_tekst(f"ANALIZA ZDRAVLJA PRO - {oznaka_paketa}", 35)
+
+    ro_raw = _ips_cist_tekst(poziv_na_broj or "", 35)
+    ro_ips = "".join(ch for ch in ro_raw if ch.isalnum() or ch in ("-", "/"))[:35]
+
+    payload = (
+        f"K:PR|V:01|C:1|R:{racun_ips}|N:{primalac_ips}|"
+        f"I:{iznos_ips}|SF:289|S:{svrha_ips}|RO:{ro_ips}"
+    )
     return {
         "primalac": primalac_prikaz,
         "primalac_ips": primalac_ips,
@@ -914,7 +937,7 @@ def napravi_ips_podatke(iznos_rsd: int, naziv_paketa: str, email_ustanove: str =
         "iznos_ips": iznos_ips,
         "sifra_placanja": "289",
         "svrha": svrha_ips,
-        "poziv_na_broj": ro_ips,
+        "poziv_na_broj": ro_ips or "-",
         "payload": payload,
     }
 
@@ -924,8 +947,8 @@ def generisi_ips_qr_png_bytes(iznos_rsd: int, naziv_paketa: str, email_ustanove:
     from PIL import Image, ImageDraw
 
     info = napravi_ips_podatke(iznos_rsd, naziv_paketa, email_ustanove, poziv_na_broj)
-    matrix = _build_qr_matrix(info["payload"].encode("utf-8"))
-    box_size = 7
+    matrix = _build_qr_matrix(info["payload"].encode("ascii"))
+    box_size = 9
     border = 4
     n = len(matrix)
     px = (n + 2 * border) * box_size
