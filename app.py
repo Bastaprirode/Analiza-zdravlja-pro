@@ -230,6 +230,8 @@ if "ucitani_nalog_email" not in st.session_state:
     st.session_state["ucitani_nalog_email"] = ""
 if "izabrani_pacijent_id" not in st.session_state:
     st.session_state["izabrani_pacijent_id"] = ""
+if "poslednji_rezultat_analize" not in st.session_state:
+    st.session_state["poslednji_rezultat_analize"] = None
 
 
 def _dohvati_admin_lozinku() -> str:
@@ -946,6 +948,7 @@ with st.sidebar:
         st.session_state["ocr_sirovi_tekst"] = ""
         st.session_state["pristup_otkljucan"] = False
         st.session_state["istorija_analiza"] = []
+        st.session_state["poslednji_rezultat_analize"] = None
         for key in list(st.session_state.keys()):
             if key.startswith("param_"):
                 del st.session_state[key]
@@ -1129,9 +1132,8 @@ with rezim_tabs[0]:
             if not ok_trosak:
                 st.error(f"❌ {poruka_trosak}")
                 st.stop()
-            st.caption(f"ℹ️ {poruka_trosak}")
             with st.spinner("Analiziram rezultate prema LIS referentnim opsezima..."):
-                rezultat = analiziraj_nalaz(
+                rezultat_novi = analiziraj_nalaz(
                     uneseni_parametri=uneseni_parametri,
                     pol=pol,
                     godine=int(godine),
@@ -1143,7 +1145,7 @@ with rezim_tabs[0]:
                 st.session_state["istorija_analiza"].append({
                     "vreme": datetime.now().strftime("%d.%m.%Y %H:%M"),
                     "parametri": dict(uneseni_parametri),
-                    "odstupanja_broj": len(rezultat["odstupanja"]),
+                    "odstupanja_broj": len(rezultat_novi["odstupanja"]),
                 })
                 if akt_email_za_profil:
                     sacuvaj_posetu_i_analizu_pacijentu(
@@ -1156,255 +1158,270 @@ with rezim_tabs[0]:
                         simptomi=simptomi,
                         napomena_lekara=napomena_lekara,
                         parametri=uneseni_parametri,
-                        rezultat_analize=rezultat,
+                        rezultat_analize=rezultat_novi,
                     )
+                st.session_state["poslednji_rezultat_analize"] = {
+                    "rezultat": rezultat_novi,
+                    "uneseni_parametri": dict(uneseni_parametri),
+                    "poruka_trosak": poruka_trosak,
+                }
 
-            st.success(
-                f"Analiza završena! Obrađeno **{len(rezultat['svi_rezultati'])}** parametara, "
-                f"pronađeno **{len(rezultat['odstupanja'])}** odstupanja. "
-                f"Predloženi datum kontrolne analize: **{rezultat['datum_kontrole']}**."
-            )
+    sacuvano_stanje = st.session_state.get("poslednji_rezultat_analize")
+    if isinstance(sacuvano_stanje, dict) and sacuvano_stanje.get("rezultat"):
+        rezultat = sacuvano_stanje["rezultat"]
+        analizirani_params = sacuvano_stanje.get("uneseni_parametri") or uneseni_parametri
+        if sacuvano_stanje.get("poruka_trosak"):
+            st.caption(f"ℹ️ {sacuvano_stanje['poruka_trosak']}")
 
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Ukupno analizirano", len(rezultat["svi_rezultati"]))
-            m2.metric("U referentnim granicama", len(rezultat["svi_rezultati"]) - len(rezultat["odstupanja"]))
-            m3.metric("Odstupanja van opsega", len(rezultat["odstupanja"]))
+        st.success(
+            f"Analiza završena! Obrađeno **{len(rezultat['svi_rezultati'])}** parametara, "
+            f"pronađeno **{len(rezultat['odstupanja'])}** odstupanja. "
+            f"Predloženi datum kontrolne analize: **{rezultat['datum_kontrole']}**."
+        )
 
-            if rezultat.get("upozorenja_lekovi"):
-                for up in rezultat["upozorenja_lekovi"]:
-                    st.markdown(f'<div class="warning-card">⚠️ {up}</div>', unsafe_allow_html=True)
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Ukupno analizirano", len(rezultat["svi_rezultati"]))
+        m2.metric("U referentnim granicama", len(rezultat["svi_rezultati"]) - len(rezultat["odstupanja"]))
+        m3.metric("Odstupanja van opsega", len(rezultat["odstupanja"]))
 
-            st.markdown("### 📊 Pregled svih analiziranih parametara (LIS referentne vrednosti)")
-            redovi_prikaza = []
-            for p_naziv, p_val in uneseni_parametri.items():
-                lis_info = dohvati_lis_opseg(p_naziv)
-                redovi_prikaza.append({
-                    "Parametar": p_naziv,
-                    "Vaša vrednost": p_val,
-                    "Referentni opseg": formatiraj_ref_tekst(p_naziv).replace("Ref: ", ""),
-                    "Jedinica": lis_info[2] if lis_info else "",
-                    "Status": oceni_lis_vrednost(p_naziv, p_val),
-                })
-            df_rez = pd.DataFrame(redovi_prikaza)
-            st.dataframe(df_rez.style.apply(stilizuj_red_odstupanja, axis=1), use_container_width=True, hide_index=True)
+        if rezultat.get("upozorenja_lekovi"):
+            for up in rezultat["upozorenja_lekovi"]:
+                st.markdown(f'<div class="warning-card">⚠️ {up}</div>', unsafe_allow_html=True)
 
-            if rezultat.get("indeksi"):
-                st.markdown("### 🧮 Izračunati zdravstveni i klinički indeksi")
-                st.dataframe(pd.DataFrame(rezultat["indeksi"]), use_container_width=True, hide_index=True)
+        st.markdown("### 📊 Pregled svih analiziranih parametara (LIS referentne vrednosti)")
+        redovi_prikaza = []
+        for p_naziv, p_val in analizirani_params.items():
+            lis_info = dohvati_lis_opseg(p_naziv)
+            redovi_prikaza.append({
+                "Parametar": p_naziv,
+                "Vaša vrednost": p_val,
+                "Referentni opseg": formatiraj_ref_tekst(p_naziv).replace("Ref: ", ""),
+                "Jedinica": lis_info[2] if lis_info else "",
+                "Status": oceni_lis_vrednost(p_naziv, p_val),
+            })
+        df_rez = pd.DataFrame(redovi_prikaza)
+        st.dataframe(df_rez.style.apply(stilizuj_red_odstupanja, axis=1), use_container_width=True, hide_index=True)
 
-            st.markdown('<div class="metric-card">', unsafe_allow_html=True)
-            st.markdown(rezultat["ai_tumacenje"])
+        if rezultat.get("indeksi"):
+            st.markdown("### 🧮 Izračunati zdravstveni i klinički indeksi")
+            st.dataframe(pd.DataFrame(rezultat["indeksi"]), use_container_width=True, hide_index=True)
 
-            if rezultat.get("korelacije"):
-                st.markdown("### 🧩 Povezani korelacioni uvidi („velika slika“)")
-                for kor in rezultat["korelacije"]:
-                    st.info(f"**{kor['obrazac']}** *(Parametri: {kor['parametri']})* — {kor['objasnjenje']}")
-            st.markdown('</div>', unsafe_allow_html=True)
+        st.markdown('<div class="metric-card">', unsafe_allow_html=True)
+        st.markdown(rezultat["ai_tumacenje"])
 
-            if rezultat.get("detaljna_tumacenja"):
-                st.markdown("### 🔍 Detaljno tumačenje odstupajućih parametara (šta znači, uzroci i rešavanje)")
-                for dt in rezultat["detaljna_tumacenja"]:
-                    with st.container(border=True):
-                        st.markdown(
-                            f'<div style="color:#B71C1C; font-weight:700; font-size:1.12rem; margin-bottom:0.4rem;">'
-                            f'🔴 {dt["parametar"]}: {dt["vrednost"]} {dt["jedinica"]} '
-                            f'(Ref: {dt["referentni_opseg"]}) — {dt["smer"]}</div>',
-                            unsafe_allow_html=True,
-                        )
-                        st.markdown(f"**Šta predstavlja parametar:** {dt['sta_je']}")
-                        st.markdown(f"**Šta znači kada je odstupanje u ovom smeru:** {dt['znacenje_smera']}")
-                        st.markdown(f"**Mogući uzroci:** {dt['uzroci']}")
-                        st.markdown(f"**Način rešavanja i preporuke:** {dt['resavanje']}")
+        if rezultat.get("korelacije"):
+            st.markdown("### 🧩 Povezani korelacioni uvidi („velika slika“)")
+            for kor in rezultat["korelacije"]:
+                st.info(f"**{kor['obrazac']}** *(Parametri: {kor['parametri']})* — {kor['objasnjenje']}")
+        st.markdown('</div>', unsafe_allow_html=True)
 
-            st.markdown("### 🌿 Personalizovane preporuke na osnovu vašeg nalaza")
-            r_tab1, r_tab2, r_tab3, r_tab4 = st.tabs([
-                "🥗 Ishrana i saveti",
-                "📅 7-dnevni jelovnik i kupovina",
-                "🌱 Lekovito bilje i recepti",
-                "🧴 Prirodni proizvodi (Bašta prirode / SMBK)",
-            ])
-
-            with r_tab1:
-                if rezultat.get("upozorenja_lekovi"):
-                    for up in rezultat["upozorenja_lekovi"]:
-                        st.warning(f"⚠️ **Napomena uz terapiju:** {up}")
-                if rezultat["ishrana"]:
-                    for stavka in rezultat["ishrana"]:
-                        st.markdown(f"- {stavka}")
-                else:
-                    st.info("Za unete parametre nema posebnih ograničenja — preporučuje se raznovrsna, prirodna ishrana bogata povrćem, vlaknima i kvalitetnim tečnostima.")
-
-            with r_tab2:
-                jelovnik = rezultat.get("jelovnik_7_dana")
-                if jelovnik:
-                    st.markdown(f"#### {jelovnik['naslov']}")
-                    df_jelovnik = pd.DataFrame(
-                        jelovnik["dani"],
-                        columns=["Dan", "Doručak", "Ručak", "Večera"],
-                    )
-                    st.dataframe(df_jelovnik, use_container_width=True, hide_index=True)
-                    st.markdown("**🛒 Spisak namirnica za nedeljnu kupovinu:**")
-                    for nam in jelovnik["lista_kupovina"]:
-                        st.markdown(f"- {nam}")
-
-            with r_tab3:
-                if rezultat.get("recepti_bilje"):
-                    st.markdown("#### 🍵 Ciljani recepti i čajne pripreme:")
-                    for rec in rezultat["recepti_bilje"]:
-                        st.markdown(f"- {rec}")
-                if rezultat["alternativa"]:
-                    st.markdown("#### 🌿 Preporuke iz baze lekovitog bilja:")
-                    for stavka in rezultat["alternativa"]:
-                        st.markdown(f"- {stavka}")
-                if not rezultat.get("recepti_bilje") and not rezultat["alternativa"]:
-                    st.info("Za unete parametre nisu pronađene posebne fitoterapijske napomene u bazi.")
-
-            with r_tab4:
-                if rezultat.get("preporuceni_smbk"):
-                    st.markdown("#### 🌟 Preporučeni proizvodi iz ponude Bašta prirode / SMBK:")
-                    p_cols = st.columns(len(rezultat["preporuceni_smbk"]))
-                    for idx, prod in enumerate(rezultat["preporuceni_smbk"]):
-                        with p_cols[idx]:
-                            st.markdown(
-                                f"""
-                                <div class="product-box">
-                                    <strong>{prod['naziv']}</strong><br/>
-                                    <small style="color:#2E7D32;">{prod['oznaka']} • <strong>{prod['cena']}</strong></small>
-                                    <p style="margin-top:0.5rem; font-size:0.9rem;">{prod['indikacija']}</p>
-                                    <p style="font-size:0.85rem; color:#444;"><em>Primena:</em> {prod['upotreba']}</p>
-                                    <a href="{prod['link']}" target="_blank" style="display:inline-block; margin-top:0.4rem; padding:0.45rem 0.9rem; background:#2E7D32; color:#fff; text-decoration:none; border-radius:6px; font-size:0.85rem; font-weight:600;">Poruči na smbk.rs →</a>
-                                </div>
-                                """,
-                                unsafe_allow_html=True,
-                            )
-
-                paket = rezultat.get("paket_kura")
-                if paket:
+        if rezultat.get("detaljna_tumacenja"):
+            st.markdown("### 🔍 Detaljno tumačenje odstupajućih parametara (šta znači, uzroci i rešavanje)")
+            for dt in rezultat["detaljna_tumacenja"]:
+                with st.container(border=True):
                     st.markdown(
-                        f"""
-                        <div class="paket-box">
-                            <strong>🎁 Preporučena kombinovana kura (30 dana): {paket['naziv']}</strong><br/>
-                            <span>Sastav paketa: <strong>{paket['sastav']}</strong></span><br/>
-                            <span style="font-size:0.92rem;">{paket['opis']}</span><br/>
-                            <span style="display:inline-block; margin-top:0.4rem;">
-                                Promo kod za korisnike analize: <strong>{paket['promo_kod']}</strong> &nbsp;|&nbsp;
-                                <a href="{paket['link']}" target="_blank"><strong>Otvori prodavnicu smbk.rs →</strong></a>
-                            </span>
-                        </div>
-                        """,
+                        f'<div style="color:#B71C1C; font-weight:700; font-size:1.12rem; margin-bottom:0.4rem;">'
+                        f'🔴 {dt["parametar"]}: {dt["vrednost"]} {dt["jedinica"]} '
+                        f'(Ref: {dt["referentni_opseg"]}) — {dt["smer"]}</div>',
                         unsafe_allow_html=True,
                     )
+                    st.markdown(f"**Šta predstavlja parametar:** {dt['sta_je']}")
+                    st.markdown(f"**Šta znači kada je odstupanje u ovom smeru:** {dt['znacenje_smera']}")
+                    st.markdown(f"**Mogući uzroci:** {dt['uzroci']}")
+                    st.markdown(f"**Način rešavanja i preporuke:** {dt['resavanje']}")
 
-                if rezultat["proizvodi"]:
-                    st.markdown("#### 📦 Dodatne preporuke prirodnih preparata iz baze:")
-                    for stavka in rezultat["proizvodi"]:
-                        st.markdown(f"- {stavka}")
+        st.markdown("### 🌿 Personalizovane preporuke na osnovu vašeg nalaza")
+        r_tab1, r_tab2, r_tab3, r_tab4 = st.tabs([
+            "🥗 Ishrana i saveti",
+            "📅 7-dnevni jelovnik i kupovina",
+            "🌱 Lekovito bilje i recepti",
+            "🧴 Prirodni proizvodi (Bašta prirode / SMBK)",
+        ])
 
-                if rezultat["sqlite_dodaci"]:
-                    st.markdown("#### 📚 Zapisi iz baze prirodnih lekova:")
-                    for db_item in rezultat["sqlite_dodaci"]:
-                        st.markdown(f"- **{db_item['izvor']}:** {db_item['sadrzaj']}")
-
-            sup_lek_ui = rezultat.get("suplementi_i_lekovi")
-            if isinstance(sup_lek_ui, dict) and sup_lek_ui.get("oblasti"):
-                st.markdown("### 💊 Informativne smernice: dijetetski suplementi i grupe lekova")
-                st.warning(f"⚠️ **{sup_lek_ui.get('upozorenje', '')}**")
-                for obl_ui in sup_lek_ui["oblasti"]:
-                    with st.expander(f"📌 {obl_ui['oblast']}", expanded=False):
-                        if obl_ui.get("suplementi"):
-                            st.markdown("**Dijetetetski suplementi (informativno):**")
-                            for s_u in obl_ui["suplementi"]:
-                                st.markdown(f"- {s_u}")
-                        if obl_ui.get("grupe_lekova"):
-                            st.markdown("**Grupe lekova i terapijski pravci (informativno — uz nadzor lekara):**")
-                            for l_u in obl_ui["grupe_lekova"]:
-                                st.markdown(f"- {l_u}")
-                        if obl_ui.get("napomena"):
-                            st.caption(f"Napomena: {obl_ui['napomena']}")
-
-            st.divider()
-            if logo_fajl is not None:
-                logo_bajtovi = logo_fajl.getvalue()
-                if akt_email_za_profil:
-                    sacuvaj_logo_naloga(akt_email_za_profil, logo_bajtovi)
-                    st.session_state["sacuvani_logo_bytes"] = logo_bajtovi
+        with r_tab1:
+            if rezultat.get("upozorenja_lekovi"):
+                for up in rezultat["upozorenja_lekovi"]:
+                    st.warning(f"⚠️ **Napomena uz terapiju:** {up}")
+            if rezultat["ishrana"]:
+                for stavka in rezultat["ishrana"]:
+                    st.markdown(f"- {stavka}")
             else:
-                logo_bajtovi = st.session_state.get("sacuvani_logo_bytes")
-            podaci_ustanove_pdf = {
-                "naziv": naziv_ustanove,
-                "adresa": adresa_ustanove,
-                "telefon": telefon_ustanove,
-                "logo_bytes": logo_bajtovi,
-            }
-            st.markdown("#### 🖨️ Podešavanje sadržaja PDF izveštaja (izbor lekara / laboranta)")
-            pdf_c1, pdf_c2, pdf_c3 = st.columns(3)
-            with pdf_c1:
-                pdf_samo_odst = st.checkbox(
-                    "U tabeli prikaži SAMO odstupanja",
-                    value=True,
-                    help="Ako je isključeno, u tabeli se prikazuju svi uneti parametri (odstupanja su crvena).",
-                    key="pdf_opt_samo_odst",
+                st.info("Za unete parametre nema posebnih ograničenja — preporučuje se raznovrsna, prirodna ishrana bogata povrćem, vlaknima i kvalitetnim tečnostima.")
+
+        with r_tab2:
+            jelovnik = rezultat.get("jelovnik_7_dana")
+            if jelovnik:
+                st.markdown(f"#### {jelovnik['naslov']}")
+                df_jelovnik = pd.DataFrame(
+                    jelovnik["dani"],
+                    columns=["Dan", "Doručak", "Ručak", "Večera"],
                 )
-                pdf_indeksi = st.checkbox("Zdravstveni i klinički indeksi", value=True, key="pdf_opt_indeksi")
-                pdf_ai_tum = st.checkbox("Stručno tumačenje i korelacije", value=True, key="pdf_opt_ai_tum")
-            with pdf_c2:
-                pdf_detaljna = st.checkbox("Detaljno objašnjenje odstupanja", value=True, key="pdf_opt_detaljna")
-                pdf_ishrana = st.checkbox("Preporuke za ishranu i terapiju", value=True, key="pdf_opt_ishrana")
-                pdf_bilje = st.checkbox("Fitoterapija i prirodna podrška", value=True, key="pdf_opt_bilje")
-            with pdf_c3:
-                pdf_jelovnik = st.checkbox("7-dnevni jelovnik (tabela)", value=False, key="pdf_opt_jelovnik")
-                pdf_suplementi = st.checkbox("Smernice za suplemente i lekove", value=False, key="pdf_opt_suplementi")
+                st.dataframe(df_jelovnik, use_container_width=True, hide_index=True)
+                st.markdown("**🛒 Spisak namirnica za nedeljnu kupovinu:**")
+                for nam in jelovnik["lista_kupovina"]:
+                    st.markdown(f"- {nam}")
 
-            opcije_pdf_izbor = {
-                "samo_odstupanja": pdf_samo_odst,
-                "indeksi": pdf_indeksi,
-                "ai_tumacenje": pdf_ai_tum,
-                "detaljna_tumacenja": pdf_detaljna,
-                "ishrana_saveti": pdf_ishrana,
-                "jelovnik_7_dana": pdf_jelovnik,
-                "bilje_i_preporuke": pdf_bilje,
-                "suplementi_smernice": pdf_suplementi,
-            }
+        with r_tab3:
+            if rezultat.get("recepti_bilje"):
+                st.markdown("#### 🍵 Ciljani recepti i čajne pripreme:")
+                for rec in rezultat["recepti_bilje"]:
+                    st.markdown(f"- {rec}")
+            if rezultat.get("alternativa"):
+                st.markdown("#### 🌿 Preporuke iz baze lekovitog bilja:")
+                for stavka in rezultat["alternativa"]:
+                    st.markdown(f"- {stavka}")
+            if not rezultat.get("recepti_bilje") and not rezultat.get("alternativa"):
+                st.info("Za unete parametre nisu pronađene posebne fitoterapijske napomene u bazi.")
 
-            _tabela_pdf = _pripremi_tabelu_parametara_za_pdf(uneseni_parametri, rezultat)
-            _rezultat_za_pdf = dict(rezultat or {})
-            _rezultat_za_pdf["tabela_parametara"] = _tabela_pdf
-            pdf_bytes = _generisi_pravi_pdf_sa_tabelom(
-                ime_pacijenta=ime_korisnika,
-                pol=pol,
-                godine=int(godine),
-                rezultat_analize=_rezultat_za_pdf,
-                tabela_parametara=_tabela_pdf,
-                simptomi=simptomi,
-                visina_cm=float(visina_cm) if visina_cm else None,
-                tezina_kg=float(tezina_kg) if tezina_kg else None,
-                podaci_ustanove=podaci_ustanove_pdf,
-                napomena_lekara=napomena_lekara,
-                opcije_izvestaja=opcije_pdf_izbor,
+        with r_tab4:
+            if rezultat.get("preporuceni_smbk"):
+                st.markdown("#### 🌟 Preporučeni proizvodi iz ponude Bašta prirode / SMBK:")
+                p_cols = st.columns(len(rezultat["preporuceni_smbk"]))
+                for idx, prod in enumerate(rezultat["preporuceni_smbk"]):
+                    with p_cols[idx]:
+                        st.markdown(
+                            f"""
+                            <div class="product-box">
+                                <strong>{prod['naziv']}</strong><br/>
+                                <small style="color:#2E7D32;">{prod['oznaka']} • <strong>{prod['cena']}</strong></small>
+                                <p style="margin-top:0.5rem; font-size:0.9rem;">{prod['indikacija']}</p>
+                                <p style="font-size:0.85rem; color:#444;"><em>Primena:</em> {prod['upotreba']}</p>
+                                <a href="{prod['link']}" target="_blank" style="display:inline-block; margin-top:0.4rem; padding:0.45rem 0.9rem; background:#2E7D32; color:#fff; text-decoration:none; border-radius:6px; font-size:0.85rem; font-weight:600;">Poruči na smbk.rs →</a>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+
+            paket = rezultat.get("paket_kura")
+            if paket:
+                st.markdown(
+                    f"""
+                    <div class="paket-box">
+                        <strong>🎁 Preporučena kombinovana kura (30 dana): {paket['naziv']}</strong><br/>
+                        <span>Sastav paketa: <strong>{paket['sastav']}</strong></span><br/>
+                        <span style="font-size:0.92rem;">{paket['opis']}</span><br/>
+                        <span style="display:inline-block; margin-top:0.4rem;">
+                            Promo kod za korisnike analize: <strong>{paket['promo_kod']}</strong> &nbsp;|&nbsp;
+                            <a href="{paket['link']}" target="_blank"><strong>Otvori prodavnicu smbk.rs →</strong></a>
+                        </span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            if rezultat["proizvodi"]:
+                st.markdown("#### 📦 Dodatne preporuke prirodnih preparata iz baze:")
+                for stavka in rezultat["proizvodi"]:
+                    st.markdown(f"- {stavka}")
+
+            if rezultat["sqlite_dodaci"]:
+                st.markdown("#### 📚 Zapisi iz baze prirodnih lekova:")
+                for db_item in rezultat["sqlite_dodaci"]:
+                    st.markdown(f"- **{db_item['izvor']}:** {db_item['sadrzaj']}")
+
+        sup_lek_ui = rezultat.get("suplementi_i_lekovi")
+        if isinstance(sup_lek_ui, dict) and sup_lek_ui.get("oblasti"):
+            st.markdown("### 💊 Informativne smernice: dijetetski suplementi i grupe lekova")
+            st.warning(f"⚠️ **{sup_lek_ui.get('upozorenje', '')}**")
+            for obl_ui in sup_lek_ui["oblasti"]:
+                with st.expander(f"📌 {obl_ui['oblast']}", expanded=False):
+                    if obl_ui.get("suplementi"):
+                        st.markdown("**Dijetetetski suplementi (informativno):**")
+                        for s_u in obl_ui["suplementi"]:
+                            st.markdown(f"- {s_u}")
+                    if obl_ui.get("grupe_lekova"):
+                        st.markdown("**Grupe lekova i terapijski pravci (informativno — uz nadzor lekara):**")
+                        for l_u in obl_ui["grupe_lekova"]:
+                            st.markdown(f"- {l_u}")
+                    if obl_ui.get("napomena"):
+                        st.caption(f"Napomena: {obl_ui['napomena']}")
+
+        st.divider()
+        if logo_fajl is not None:
+            logo_bajtovi = logo_fajl.getvalue()
+            if akt_email_za_profil:
+                sacuvaj_logo_naloga(akt_email_za_profil, logo_bajtovi)
+                st.session_state["sacuvani_logo_bytes"] = logo_bajtovi
+        else:
+            logo_bajtovi = st.session_state.get("sacuvani_logo_bytes")
+        podaci_ustanove_pdf = {
+            "naziv": naziv_ustanove,
+            "adresa": adresa_ustanove,
+            "telefon": telefon_ustanove,
+            "logo_bytes": logo_bajtovi,
+        }
+        st.markdown("#### 🖨️ Podešavanje sadržaja PDF izveštaja (izbor lekara / laboranta)")
+        st.caption("Čekirajte ili odčekirajte sekcije ispod — PDF fajl za preuzimanje se automatski prilagođava vašem izboru.")
+        pdf_c1, pdf_c2, pdf_c3 = st.columns(3)
+        with pdf_c1:
+            pdf_samo_odst = st.checkbox(
+                "U tabeli prikaži SAMO odstupanja",
+                value=True,
+                help="Ako je isključeno, u tabeli se prikazuju svi uneti parametri (odstupanja su crvena).",
+                key="pdf_opt_samo_odst",
             )
-            st.download_button(
-                label="📥 PREUZMI KOMPLETAN PDF IZVEŠTAJ (sa jelovnikom i preporukama)",
-                data=pdf_bytes,
-                file_name="Analiza_Zdravlja_Kompletan_Izvestaj.pdf",
-                mime="application/pdf",
-                type="primary",
-                use_container_width=True,
-            )
+            pdf_indeksi = st.checkbox("Zdravstveni i klinički indeksi", value=True, key="pdf_opt_indeksi")
+            pdf_ai_tum = st.checkbox("Stručno tumačenje i korelacije", value=True, key="pdf_opt_ai_tum")
+        with pdf_c2:
+            pdf_detaljna = st.checkbox("Detaljno objašnjenje odstupanja", value=True, key="pdf_opt_detaljna")
+            pdf_ishrana = st.checkbox("Preporuke za ishranu i terapiju", value=True, key="pdf_opt_ishrana")
+            pdf_bilje = st.checkbox("Fitoterapija i prirodna podrška", value=True, key="pdf_opt_bilje")
+        with pdf_c3:
+            pdf_jelovnik = st.checkbox("7-dnevni jelovnik (tabela)", value=False, key="pdf_opt_jelovnik")
+            pdf_suplementi = st.checkbox("Smernice za suplemente i lekove", value=False, key="pdf_opt_suplementi")
 
-            if len(st.session_state.get("istorija_analiza", [])) >= 2:
-                with st.expander("📈 Istorija analiza u ovoj sesiji i trend parametara", expanded=False):
-                    ist_lista = st.session_state["istorija_analiza"]
-                    svi_klj_ist = sorted({k for z in ist_lista for k in z["parametri"].keys()})
-                    if svi_klj_ist:
-                        izabrani_trend_p = st.selectbox("Izaberite parametar za prikaz trenda:", svi_klj_ist, key="trend_param_sel")
-                        trend_podaci = [
-                            {"Merenje": f"#{idx_i+1} ({z['vreme']})", izabrani_trend_p: z["parametri"].get(izabrani_trend_p)}
-                            for idx_i, z in enumerate(ist_lista)
-                            if izabrani_trend_p in z["parametri"]
-                        ]
-                        if len(trend_podaci) >= 2:
-                            df_tr = pd.DataFrame(trend_podaci).set_index("Merenje")
-                            st.line_chart(df_tr)
+        opcije_pdf_izbor = {
+            "samo_odstupanja": bool(pdf_samo_odst),
+            "indeksi": bool(pdf_indeksi),
+            "ai_tumacenje": bool(pdf_ai_tum),
+            "detaljna_tumacenja": bool(pdf_detaljna),
+            "ishrana_saveti": bool(pdf_ishrana),
+            "jelovnik_7_dana": bool(pdf_jelovnik),
+            "bilje_i_preporuke": bool(pdf_bilje),
+            "suplementi_smernice": bool(pdf_suplementi),
+        }
+
+        _tabela_pdf = _pripremi_tabelu_parametara_za_pdf(analizirani_params, rezultat)
+        _rezultat_za_pdf = dict(rezultat or {})
+        _rezultat_za_pdf["tabela_parametara"] = _tabela_pdf
+        pdf_bytes = _generisi_pravi_pdf_sa_tabelom(
+            ime_pacijenta=ime_korisnika,
+            pol=pol,
+            godine=int(godine),
+            rezultat_analize=_rezultat_za_pdf,
+            tabela_parametara=_tabela_pdf,
+            simptomi=simptomi,
+            visina_cm=float(visina_cm) if visina_cm else None,
+            tezina_kg=float(tezina_kg) if tezina_kg else None,
+            podaci_ustanove=podaci_ustanove_pdf,
+            napomena_lekara=napomena_lekara,
+            opcije_izvestaja=opcije_pdf_izbor,
+        )
+        opt_sig = "".join("1" if v else "0" for v in opcije_pdf_izbor.values())
+        st.download_button(
+            label="📥 PREUZMI PRILAGOĐENI PDF IZVEŠTAJ",
+            data=pdf_bytes,
+            file_name="Analiza_Zdravlja_Izvestaj.pdf",
+            mime="application/pdf",
+            type="primary",
+            use_container_width=True,
+            key=f"dl_pdf_izvestaj_{opt_sig}",
+        )
+
+        if len(st.session_state.get("istorija_analiza", [])) >= 2:
+            with st.expander("📈 Istorija analiza u ovoj sesiji i trend parametara", expanded=False):
+                ist_lista = st.session_state["istorija_analiza"]
+                svi_klj_ist = sorted({k for z in ist_lista for k in z["parametri"].keys()})
+                if svi_klj_ist:
+                    izabrani_trend_p = st.selectbox("Izaberite parametar za prikaz trenda:", svi_klj_ist, key="trend_param_sel")
+                    trend_podaci = [
+                        {"Merenje": f"#{idx_i+1} ({z['vreme']})", izabrani_trend_p: z["parametri"].get(izabrani_trend_p)}
+                        for idx_i, z in enumerate(ist_lista)
+                        if izabrani_trend_p in z["parametri"]
+                    ]
+                    if len(trend_podaci) >= 2:
+                        df_tr = pd.DataFrame(trend_podaci).set_index("Merenje")
+                        st.line_chart(df_tr)
 
 # =========================================================
 # REŽIM 2: UPOREDNI PRIKAZ STAROG I NOVOG NALAZA
