@@ -264,17 +264,48 @@ def _pripremi_tabelu_parametara_za_pdf(uneseni_params: dict, rezultat_dict: dict
     return redovi
 
 
-def _escape_pdf_text(txt: str) -> str:
-    repl = {
-        "č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "dj",
-        "Č": "C", "Ć": "C", "Š": "S", "Ž": "Z", "Đ": "Dj",
-        "–": "-", "—": "-", "…": "...", "“": '"', "”": '"', "’": "'",
-    }
+def _pdf_safe_str(txt: str) -> str:
+    # ReportLab standardni Helvetica/Times fontovi koriste WinAnsiEncoding (latin-1),
+    # dok DejaVuSans ako postoji na sistemu podržava pun UTF-8 (č, ć, š, ž, đ).
+    return str(txt or "")
+
+
+def _registruj_unicode_font() -> tuple:
+    import os
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    kandidati = [
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "DejaVuSans"),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "LiberationSans"),
+        ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf", "ArialCustom"),
+    ]
+    for reg_p, bold_p, fname in kandidati:
+        if os.path.exists(reg_p) and os.path.exists(bold_p):
+            try:
+                if fname not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont(fname, reg_p))
+                    pdfmetrics.registerFont(TTFont(f"{fname}-Bold", bold_p))
+                return fname, f"{fname}-Bold", True
+            except Exception:
+                pass
+    return "Helvetica", "Helvetica-Bold", False
+
+
+def _pripremi_tekst_za_font(txt: str, ima_unicode: bool) -> str:
     s = str(txt or "")
-    for k, v in repl.items():
-        s = s.replace(k, v)
-    s = s.encode("latin-1", errors="replace").decode("latin-1")
-    return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    if not ima_unicode:
+        repl = {
+            "č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "dj",
+            "Č": "C", "Ć": "C", "Š": "S", "Ž": "Z", "Đ": "Dj",
+            "–": "-", "—": "-", "…": "...", "“": '"', "”": '"', "’": "'",
+        }
+        for k, v in repl.items():
+            s = s.replace(k, v)
+        s = s.encode("latin-1", errors="replace").decode("latin-1")
+    # Escape HTML znakova za ReportLab Paragraph
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return s
 
 
 def _generisi_pravi_pdf_sa_tabelom(
@@ -288,219 +319,437 @@ def _generisi_pravi_pdf_sa_tabelom(
     tezina_kg=None,
     podaci_ustanove: dict = None,
     napomena_lekara: str = "",
+    opcije_izvestaja: dict = None,
 ) -> bytes:
+    import io
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
+
+    opcije = opcije_izvestaja or {
+        "samo_odstupanja": True,
+        "kljucni_parametri": True,
+        "indeksi": True,
+        "ai_tumacenje": True,
+        "detaljna_tumacenja": True,
+        "ishrana_saveti": True,
+        "jelovnik_7_dana": False,
+        "bilje_i_preporuke": True,
+        "suplementi_smernice": False,
+    }
+
+    font_reg, font_bold, ima_unicode = _registruj_unicode_font()
+    T = lambda x: _pripremi_tekst_za_font(x, ima_unicode)
+
     ust = podaci_ustanove or {}
     naziv_u = (ust.get("naziv") or "ANALIZA ZDRAVLJA PRO").strip()
     adresa_u = (ust.get("adresa") or "").strip()
     tel_u = (ust.get("telefon") or "").strip()
+    logo_bytes = ust.get("logo_bytes")
 
-    page_w, page_h = 595.28, 841.89
-    margin_x = 36.0
-    usable_w = page_w - 2 * margin_x
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=34,
+        rightMargin=34,
+        topMargin=30,
+        bottomMargin=32,
+        title=f"Laboratorijski izvestaj - {ime_pacijenta or 'Pacijent'}",
+    )
+    avail_w = A4[0] - 68  # ~527 pt
 
-    col_widths = [175.0, 75.0, 135.0, 60.0, usable_w - (175.0 + 75.0 + 135.0 + 60.0)]
-    col_x = [margin_x]
-    for w in col_widths[:-1]:
-        col_x.append(col_x[-1] + w)
+    st_header_title = ParagraphStyle(
+        "HeaderTitle",
+        fontName=font_bold,
+        fontSize=14,
+        leading=17,
+        textColor=colors.white,
+    )
+    st_header_sub = ParagraphStyle(
+        "HeaderSub",
+        fontName=font_reg,
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.HexColor("#E8F5E9"),
+    )
+    st_section = ParagraphStyle(
+        "SectionTitle",
+        fontName=font_bold,
+        fontSize=11,
+        leading=14,
+        textColor=colors.HexColor("#1B5E20"),
+        spaceBefore=8,
+        spaceAfter=4,
+    )
+    st_body = ParagraphStyle(
+        "BodyTextCustom",
+        fontName=font_reg,
+        fontSize=9,
+        leading=12.5,
+        textColor=colors.HexColor("#1E2421"),
+    )
+    st_body_bold = ParagraphStyle(
+        "BodyBoldCustom",
+        fontName=font_bold,
+        fontSize=9,
+        leading=12.5,
+        textColor=colors.HexColor("#1B2A1E"),
+    )
+    st_small = ParagraphStyle(
+        "SmallCustom",
+        fontName=font_reg,
+        fontSize=8,
+        leading=10.5,
+        textColor=colors.HexColor("#37474F"),
+    )
+    st_tbl_hdr = ParagraphStyle(
+        "TblHdr",
+        fontName=font_bold,
+        fontSize=8.5,
+        leading=10.5,
+        textColor=colors.white,
+    )
+    st_tbl_cell = ParagraphStyle(
+        "TblCell",
+        fontName=font_reg,
+        fontSize=8.3,
+        leading=10.5,
+        textColor=colors.HexColor("#1B2420"),
+    )
+    st_tbl_cell_red = ParagraphStyle(
+        "TblCellRed",
+        fontName=font_bold,
+        fontSize=8.3,
+        leading=10.5,
+        textColor=colors.HexColor("#B71C1C"),
+    )
 
-    pages_ops = []
+    story = []
 
-    def nova_stranica():
-        ops = []
-        ops.append(f"0.106 0.369 0.125 rg {margin_x:.2f} {page_h - 68:.2f} {usable_w:.2f} 42 re f")
-        ops.append("BT /F2 14 Tf 1 1 1 rg")
-        ops.append(f"{margin_x + 10:.2f} {page_h - 46:.2f} Td ({_escape_pdf_text(naziv_u)}) Tj")
-        ops.append("ET")
-        sub_parts = []
-        if adresa_u:
-            sub_parts.append(f"Adresa: {adresa_u}")
-        if tel_u:
-            sub_parts.append(f"Tel: {tel_u}")
-        sub_parts.append(f"Datum: {datetime.now().strftime('%d.%m.%Y. %H:%M')}")
-        ops.append("BT /F1 8.5 Tf 0.92 0.98 0.92 rg")
-        ops.append(f"{margin_x + 10:.2f} {page_h - 60:.2f} Td ({_escape_pdf_text(' | '.join(sub_parts))}) Tj")
-        ops.append("ET")
-        return ops, page_h - 86
+    # 1. ZAGLAVLJE USTANOVE (sa logom ako postoji)
+    sub_parts = []
+    if adresa_u:
+        sub_parts.append(f"Adresa: {adresa_u}")
+    if tel_u:
+        sub_parts.append(f"Tel: {tel_u}")
+    sub_parts.append(f"Datum izveštaja: {datetime.now().strftime('%d.%m.%Y. %H:%M')}")
+    header_left = [
+        Paragraph(T(naziv_u), st_header_title),
+        Spacer(1, 2),
+        Paragraph(T(" | ".join(sub_parts)), st_header_sub),
+    ]
 
-    ops, y = nova_stranica()
+    if logo_bytes:
+        try:
+            img_obj = Image(io.BytesIO(logo_bytes))
+            img_obj._restrictSize(78, 42)
+            hdr_tbl = Table([[header_left, img_obj]], colWidths=[avail_w - 92, 92])
+            hdr_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#1B5E20")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]))
+        except Exception:
+            hdr_tbl = Table([[header_left]], colWidths=[avail_w])
+            hdr_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#1B5E20")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]))
+    else:
+        hdr_tbl = Table([[header_left]], colWidths=[avail_w])
+        hdr_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#1B5E20")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ]))
 
-    def proveri_prostor(potrebno_h: float):
-        nonlocal ops, y
-        if y - potrebno_h < 48:
-            pages_ops.append("\n".join(ops))
-            ops, y = nova_stranica()
+    story.append(hdr_tbl)
+    story.append(Spacer(1, 8))
 
-    pac_box_h = 44.0 if not (simptomi or "").strip() else 58.0
-    ops.append(f"0.95 0.97 0.95 rg 0.75 0.85 0.75 RG 0.8 w {margin_x:.2f} {y - pac_box_h:.2f} {usable_w:.2f} {pac_box_h:.2f} re B")
-    pac_linija1 = f"Pacijent: {ime_pacijenta or 'Nije navedeno'}   |   Pol: {pol}   |   Godine: {godine}"
+    # 2. PODACI O PACIJENTU I SAŽETAK STATUSA
+    pac_info_1 = f"<b>Pacijent:</b> {T(ime_pacijenta or 'Nije navedeno')} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Pol:</b> {T(pol)} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Godine:</b> {int(godine)}"
     if visina_cm:
-        pac_linija1 += f"   |   Visina: {visina_cm} cm"
+        pac_info_1 += f" &nbsp;&nbsp;|&nbsp;&nbsp; <b>Visina:</b> {visina_cm} cm"
     if tezina_kg:
-        pac_linija1 += f"   |   Tezina: {tezina_kg} kg"
-    ops.append("BT /F2 9.5 Tf 0.10 0.14 0.10 rg")
-    ops.append(f"{margin_x + 10:.2f} {y - 16:.2f} Td ({_escape_pdf_text(pac_linija1)}) Tj")
-    ops.append("ET")
+        pac_info_1 += f" &nbsp;&nbsp;|&nbsp;&nbsp; <b>Težina:</b> {tezina_kg} kg"
+        if visina_cm and float(visina_cm) > 0:
+            bmi_v = float(tezina_kg) / ((float(visina_cm) / 100.0) ** 2)
+            pac_info_1 += f" (BMI: {bmi_v:.1f})"
+
+    pac_rows = [[Paragraph(pac_info_1, st_body)]]
     if (simptomi or "").strip():
-        simp_kratko = " ".join(str(simptomi).split())[:115]
-        ops.append("BT /F1 8.5 Tf 0.25 0.28 0.25 rg")
-        ops.append(f"{margin_x + 10:.2f} {y - 31:.2f} Td ({_escape_pdf_text('Tegobe / terapija: ' + simp_kratko)}) Tj")
-        ops.append("ET")
-    y -= (pac_box_h + 14.0)
+        pac_rows.append([Paragraph(f"<b>Tegobe / terapija:</b> {T(simptomi.strip())}", st_small)])
 
-    ops.append("BT /F2 11 Tf 0.106 0.369 0.125 rg")
-    ops.append(f"{margin_x:.2f} {y:.2f} Td ({_escape_pdf_text('Laboratorijski parametri i referentne vrednosti')}) Tj")
-    ops.append("ET")
-    y -= 8.0
-
-    row_h = 20.0
-
-    def iscrtaj_zaglavlje_tabele():
-        nonlocal ops, y
-        ops.append(f"0.106 0.369 0.125 rg {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
-        ops.append("0.106 0.369 0.125 RG 0.6 w")
-        for idx_c, w_c in enumerate(col_widths):
-            ops.append(f"{col_x[idx_c]:.2f} {y - row_h:.2f} {w_c:.2f} {row_h:.2f} re S")
-        headers = ["Parametar", "Vrednost", "Referentni opseg", "Jedinica", "Status"]
-        ops.append("BT /F2 8.5 Tf 1 1 1 rg")
-        for idx_h, h_txt in enumerate(headers):
-            ops.append(f"{col_x[idx_h] + 5:.2f} {y - 13:.2f} Td ({_escape_pdf_text(h_txt)}) Tj")
-        ops.append("ET")
-        y -= row_h
-
-    iscrtaj_zaglavlje_tabele()
-
-    for r in tabela_parametara or []:
-        if y - row_h < 48:
-            pages_ops.append("\n".join(ops))
-            ops, y = nova_stranica()
-            iscrtaj_zaglavlje_tabele()
-
-        je_odst = bool(r.get("odstupanje"))
-        if je_odst:
-            ops.append(f"0.992 0.898 0.898 rg {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
-            ops.append("0.85 0.35 0.35 RG 0.6 w")
-            for idx_c, w_c in enumerate(col_widths):
-                ops.append(f"{col_x[idx_c]:.2f} {y - row_h:.2f} {w_c:.2f} {row_h:.2f} re S")
-            font_use = "/F2"
-            txt_color = "0.72 0.08 0.08 rg"
-        else:
-            ops.append(f"1 1 1 rg {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
-            ops.append("0.80 0.83 0.80 RG 0.5 w")
-            for idx_c, w_c in enumerate(col_widths):
-                ops.append(f"{col_x[idx_c]:.2f} {y - row_h:.2f} {w_c:.2f} {row_h:.2f} re S")
-            font_use = "/F1"
-            txt_color = "0.12 0.14 0.16 rg"
-
-        vals = [
-            str(r.get("parametar", ""))[:32],
-            str(r.get("vrednost", ""))[:12],
-            str(r.get("referentni_opseg", ""))[:24],
-            str(r.get("jedinica", ""))[:11],
-            ("ODSTUPANJE: " + str(r.get("status", "")))[:24] if je_odst else str(r.get("status", "U opsegu"))[:22],
-        ]
-        ops.append(f"BT {font_use} 8 Tf {txt_color}")
-        for idx_v, v_txt in enumerate(vals):
-            ops.append(f"{col_x[idx_v] + 5:.2f} {y - 13:.2f} Td ({_escape_pdf_text(v_txt)}) Tj")
-        ops.append("ET")
-        y -= row_h
-
-    if not tabela_parametara:
-        ops.append(f"1 1 1 rg 0.80 0.83 0.80 RG 0.5 w {margin_x:.2f} {y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re B")
-        ops.append("BT /F1 8.5 Tf 0.3 0.3 0.3 rg")
-        ops.append(f"{margin_x + 8:.2f} {y - 13:.2f} Td ({_escape_pdf_text('Nema unetih parametara.')}) Tj")
-        ops.append("ET")
-        y -= row_h
-
-    y -= 12.0
-
-    if (napomena_lekara or "").strip():
-        redovi_nap = []
-        for lin in str(napomena_lekara).splitlines():
-            lin_s = lin.strip()
-            if not lin_s:
-                continue
-            while len(lin_s) > 95:
-                redovi_nap.append(lin_s[:95])
-                lin_s = lin_s[95:]
-            redovi_nap.append(lin_s)
-        box_h = 22.0 + len(redovi_nap) * 12.0
-        proveri_prostor(box_h + 10.0)
-        ops.append(f"0.95 0.98 0.94 rg 0.25 0.55 0.28 RG 0.8 w {margin_x:.2f} {y - box_h:.2f} {usable_w:.2f} {box_h:.2f} re B")
-        ops.append("BT /F2 9.5 Tf 0.106 0.369 0.125 rg")
-        ops.append(f"{margin_x + 8:.2f} {y - 14:.2f} Td ({_escape_pdf_text('Napomena lekara / laboranta:')}) Tj")
-        ops.append("ET")
-        cur_y = y - 27.0
-        ops.append("BT /F1 8.5 Tf 0.15 0.18 0.15 rg")
-        for r_n in redovi_nap:
-            ops.append(f"{margin_x + 8:.2f} {cur_y:.2f} Td ({_escape_pdf_text(r_n)}) Tj")
-            cur_y -= 12.0
-        ops.append("ET")
-        y -= (box_h + 12.0)
-
-    kontrola_str = str((rezultat_analize or {}).get("datum_kontrole", "")).strip()
-    odst_broj = len((rezultat_analize or {}).get("odstupanja", []))
-    proveri_prostor(34.0)
-    rez_linija = f"Ukupno odstupanja: {odst_broj}" + (f"   |   Predlozena kontrola: {kontrola_str}" if kontrola_str else "")
-    ops.append("BT /F2 9 Tf 0.20 0.22 0.20 rg")
-    ops.append(f"{margin_x:.2f} {y - 12:.2f} Td ({_escape_pdf_text(rez_linija)}) Tj")
-    ops.append("ET")
-
-    pages_ops.append("\n".join(ops))
-
-    catalog_id = 1
-    pages_id = 2
-    font1_id = 3
-    font2_id = 4
-    next_obj_id = 5
-
-    page_obj_ids = []
-    content_obj_ids = []
-    for p_ops in pages_ops:
-        c_id = next_obj_id
-        p_id = next_obj_id + 1
-        next_obj_id += 2
-        content_obj_ids.append((c_id, p_ops))
-        page_obj_ids.append(p_id)
-
-    obj_map = {}
-    obj_map[catalog_id] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>"
-    kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
-    obj_map[pages_id] = f"<< /Type /Pages /Kids [ {kids_str} ] /Count {len(page_obj_ids)} >>"
-    obj_map[font1_id] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-    obj_map[font2_id] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
-
-    for idx_p, (c_id, p_ops) in enumerate(content_obj_ids):
-        p_id = page_obj_ids[idx_p]
-        stream_bytes = p_ops.encode("latin-1", errors="replace")
-        obj_map[c_id] = f"<< /Length {len(stream_bytes)} >>\nstream\n{p_ops}\nendstream"
-        obj_map[p_id] = (
-            f"<< /Type /Page /Parent {pages_id} 0 R "
-            f"/MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
-            f"/Resources << /Font << /F1 {font1_id} 0 R /F2 {font2_id} 0 R >> >> "
-            f"/Contents {c_id} 0 R >>"
+    odst_sve = [r for r in (tabela_parametara or []) if r.get("odstupanje")]
+    kontrola_str = str((rezultat_analize or {}).get("datum_kontrole", "-")).strip()
+    pac_rows.append([
+        Paragraph(
+            f"<b>Ukupno analizirano parametara:</b> {len(tabela_parametara or [])} &nbsp;&nbsp;|&nbsp;&nbsp; "
+            f"<font color='#B71C1C'><b>Odstupanja od referentnih vrednosti: {len(odst_sve)}</b></font> &nbsp;&nbsp;|&nbsp;&nbsp; "
+            f"<b>Predložena kontrola:</b> {T(kontrola_str)}",
+            st_small,
         )
+    ])
 
-    pdf_parts = ["%PDF-1.4\n"]
-    offsets = {}
-    cur_len = len(pdf_parts[0].encode("latin-1"))
+    pac_tbl = Table(pac_rows, colWidths=[avail_w])
+    pac_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F1F8E9")),
+        ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#A5D6A7")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#DCEDC8")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(pac_tbl)
+    story.append(Spacer(1, 8))
 
-    for obj_id in sorted(obj_map.keys()):
-        offsets[obj_id] = cur_len
-        body = f"{obj_id} 0 obj\n{obj_map[obj_id]}\nendobj\n"
-        pdf_parts.append(body)
-        cur_len += len(body.encode("latin-1"))
+    # 3. NAPOMENA LEKARA / LABORANTA (ako postoji, ide visoko da je pacijent i lekar odmah vide)
+    if (napomena_lekara or "").strip():
+        nap_html = "<br/>".join(T(lin) for lin in str(napomena_lekara).strip().splitlines() if lin.strip())
+        nap_tbl = Table(
+            [
+                [Paragraph(T("🩺 Napomena lekara / laboranta:"), st_body_bold)],
+                [Paragraph(nap_html, st_body)],
+            ],
+            colWidths=[avail_w],
+        )
+        nap_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFDE7")),
+            ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#FBC02D")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 9),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(nap_tbl)
+        story.append(Spacer(1, 8))
 
-    xref_pos = cur_len
-    max_id = max(obj_map.keys())
-    xref_lines = [f"xref\n0 {max_id + 1}\n", "0000000000 65535 f \n"]
-    for i in range(1, max_id + 1):
-        off = offsets.get(i, 0)
-        xref_lines.append(f"{off:010d} 00000 n \n")
-    xref_str = "".join(xref_lines)
-    trailer_str = f"trailer\n<< /Size {max_id + 1} /Root {catalog_id} 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n"
+    # 4. TABELA LABORATORIJSKIH PARAMETARA (samo odstupanja ili svi parametri po izboru lekara)
+    samo_odst = bool(opcije.get("samo_odstupanja", True))
+    redovi_za_tabelu = odst_sve if samo_odst else list(tabela_parametara or [])
 
-    full_pdf = "".join(pdf_parts) + xref_str + trailer_str
-    return full_pdf.encode("latin-1", errors="replace")
+    naslov_tab = (
+        "1. Parametri sa odstupanjem od referentnih vrednosti"
+        if samo_odst
+        else "1. Kompletni laboratorijski parametri i referentne vrednosti"
+    )
+    story.append(Paragraph(T(naslov_tab), st_section))
+
+    if not redovi_za_tabelu:
+        if samo_odst and tabela_parametara:
+            story.append(Paragraph(T("Svi analizirani parametri su u referentnom opsegu (nema odstupanja)."), st_body))
+        else:
+            story.append(Paragraph(T("Nema unetih laboratorijskih parametara."), st_body))
+    else:
+        col_w = [165, 62, 118, 52, avail_w - (165 + 62 + 118 + 52)]
+        tbl_data = [[
+            Paragraph(T("Parametar"), st_tbl_hdr),
+            Paragraph(T("Vrednost"), st_tbl_hdr),
+            Paragraph(T("Referentni opseg"), st_tbl_hdr),
+            Paragraph(T("Jedinica"), st_tbl_hdr),
+            Paragraph(T("Status"), st_tbl_hdr),
+        ]]
+        row_styles = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B5E20")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.45, colors.HexColor("#CFD8DC")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]
+
+        for idx_r, r in enumerate(redovi_za_tabelu, start=1):
+            je_odst = bool(r.get("odstupanje"))
+            cell_st = st_tbl_cell_red if je_odst else st_tbl_cell
+            status_txt = f"ODSTUPANJE: {r.get('status', '')}" if je_odst else str(r.get("status", "U referentnom opsegu"))
+            tbl_data.append([
+                Paragraph(T(r.get("parametar", "")), cell_st),
+                Paragraph(T(r.get("vrednost", "")), cell_st),
+                Paragraph(T(r.get("referentni_opseg", "")), cell_st),
+                Paragraph(T(r.get("jedinica", "")), cell_st),
+                Paragraph(T(status_txt), cell_st),
+            ])
+            if je_odst:
+                row_styles.append(("BACKGROUND", (0, idx_r), (-1, idx_r), colors.HexColor("#FFEBEE")))
+            elif idx_r % 2 == 0:
+                row_styles.append(("BACKGROUND", (0, idx_r), (-1, idx_r), colors.HexColor("#FAFAFA")))
+
+        param_tbl = Table(tbl_data, colWidths=col_w, repeatRows=1)
+        param_tbl.setStyle(TableStyle(row_styles))
+        story.append(param_tbl)
+
+    # 5. IZRAČUNATI ZDRAVSTVENI I KLINIČKI INDEKSI
+    indeksi_lista = (rezultat_analize or {}).get("indeksi") or []
+    if opcije.get("indeksi", True) and indeksi_lista:
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T("2. Izračunati zdravstveni i klinički indeksi"), st_section))
+        kljucevi_ind = list(indeksi_lista[0].keys())
+        w_ind = [avail_w / len(kljucevi_ind)] * len(kljucevi_ind)
+        ind_data = [[Paragraph(T(k), st_tbl_hdr) for k in kljucevi_ind]]
+        for item_i in indeksi_lista:
+            ind_data.append([Paragraph(T(str(item_i.get(k, ""))), st_tbl_cell) for k in kljucevi_ind])
+        ind_tbl = Table(ind_data, colWidths=w_ind, repeatRows=1)
+        ind_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2E7D32")),
+            ("GRID", (0, 0), (-1, -1), 0.45, colors.HexColor("#CFD8DC")),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(ind_tbl)
+
+    # 6. STRUČNO TUMAČENJE I KORELACIONI UVIDI
+    ai_tum = str((rezultat_analize or {}).get("ai_tumacenje", "")).strip()
+    korelacije = (rezultat_analize or {}).get("korelacije") or []
+    if opcije.get("ai_tumacenje", True) and (ai_tum or korelacije):
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T("3. Stručna procena nalaza i povezani uvidi"), st_section))
+        if ai_tum:
+            cist_tum = ai_tum.replace("### ", "").replace("## ", "").replace("**", "")
+            for pasus in cist_tum.splitlines():
+                p_s = pasus.strip()
+                if p_s:
+                    story.append(Paragraph(T(p_s), st_body))
+                    story.append(Spacer(1, 2))
+        if korelacije:
+            for kor in korelacije:
+                story.append(
+                    Paragraph(
+                        f"• <b>{T(kor.get('obrazac', ''))}</b> ({T(kor.get('parametri', ''))}): {T(kor.get('objasnjenje', ''))}",
+                        st_body,
+                    )
+                )
+                story.append(Spacer(1, 2))
+
+    # 7. DETALJNO OBJAŠNJENJE ODSTUPAJUĆIH PARAMETARA
+    detaljna = (rezultat_analize or {}).get("detaljna_tumacenja") or []
+    if opcije.get("detaljna_tumacenja", True) and detaljna:
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T("4. Detaljno objašnjenje odstupajućih parametara"), st_section))
+        for dt in detaljna:
+            naslov_dt = (
+                f"<font color='#B71C1C'><b>{T(dt.get('parametar', ''))}: {T(dt.get('vrednost', ''))} {T(dt.get('jedinica', ''))} "
+                f"(Ref: {T(dt.get('referentni_opseg', ''))}) — {T(dt.get('smer', ''))}</b></font>"
+            )
+            dt_box = Table(
+                [
+                    [Paragraph(naslov_dt, st_body)],
+                    [Paragraph(f"<b>Značenje:</b> {T(dt.get('znacenje_smera', ''))}", st_small)],
+                    [Paragraph(f"<b>Mogući uzroci:</b> {T(dt.get('uzroci', ''))}", st_small)],
+                    [Paragraph(f"<b>Preporuke i rešavanje:</b> {T(dt.get('resavanje', ''))}", st_small)],
+                ],
+                colWidths=[avail_w],
+            )
+            dt_box.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFF8F8")),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#EF9A9A")),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            story.append(dt_box)
+            story.append(Spacer(1, 5))
+
+    # 8. PREPORUKE ZA ISHRANU I TERAPIJSKE NAPOMENE
+    ishrana_lista = (rezultat_analize or {}).get("ishrana") or []
+    upoz_lek = (rezultat_analize or {}).get("upozorenja_lekovi") or []
+    if opcije.get("ishrana_saveti", True) and (ishrana_lista or upoz_lek):
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T("5. Preporuke za ishranu i životne navike"), st_section))
+        for up in upoz_lek:
+            story.append(Paragraph(f"<font color='#E65100'><b>Napomena uz terapiju:</b></font> {T(up)}", st_body))
+            story.append(Spacer(1, 2))
+        for stavka in ishrana_lista:
+            story.append(Paragraph(f"• {T(stavka)}", st_body))
+            story.append(Spacer(1, 2))
+
+    # 9. 7-DNEVNI JELOVNIK (ako ga lekar uključi)
+    jelovnik = (rezultat_analize or {}).get("jelovnik_7_dana")
+    if opcije.get("jelovnik_7_dana", False) and isinstance(jelovnik, dict) and jelovnik.get("dani"):
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T(f"6. {jelovnik.get('naslov', '7-dnevni plan ishrane')}"), st_section))
+        j_data = [[
+            Paragraph(T("Dan"), st_tbl_hdr),
+            Paragraph(T("Doručak"), st_tbl_hdr),
+            Paragraph(T("Ručak"), st_tbl_hdr),
+            Paragraph(T("Večera"), st_tbl_hdr),
+        ]]
+        for red_j in jelovnik["dani"]:
+            j_data.append([Paragraph(T(str(c)), st_small) for c in red_j[:4]])
+        j_tbl = Table(j_data, colWidths=[68, (avail_w - 68) / 3, (avail_w - 68) / 3, (avail_w - 68) / 3], repeatRows=1)
+        j_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2E7D32")),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CFD8DC")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(j_tbl)
+
+    # 10. LEKOVITO BILJE I PRIRODNA PODRŠKA
+    recepti_b = (rezultat_analize or {}).get("recepti_bilje") or []
+    alt_b = (rezultat_analize or {}).get("alternativa") or []
+    smbk_p = (rezultat_analize or {}).get("preporuceni_smbk") or []
+    if opcije.get("bilje_i_preporuke", True) and (recepti_b or alt_b or smbk_p):
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T("7. Fitoterapija i prirodna podrška"), st_section))
+        for rb in recepti_b:
+            story.append(Paragraph(f"• {T(rb)}", st_body))
+            story.append(Spacer(1, 2))
+        for ab in alt_b:
+            story.append(Paragraph(f"• {T(ab)}", st_body))
+            story.append(Spacer(1, 2))
+        for pr in smbk_p:
+            story.append(
+                Paragraph(
+                    f"• <b>{T(pr.get('naziv', ''))}</b> — {T(pr.get('indikacija', ''))} (<i>Primena:</i> {T(pr.get('upotreba', ''))})",
+                    st_body,
+                )
+            )
+            story.append(Spacer(1, 2))
+
+    # 11. INFORMATIVNE SMERNICE ZA SUPLEMENTE I GRUPE LEKOVA (opciono)
+    sup_lek = (rezultat_analize or {}).get("suplementi_i_lekovi")
+    if opcije.get("suplementi_smernice", False) and isinstance(sup_lek, dict) and sup_lek.get("oblasti"):
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(T("8. Informativne smernice: suplementi i terapijski pravci"), st_section))
+        for obl in sup_lek["oblasti"]:
+            story.append(Paragraph(f"<b>{T(obl.get('oblast', ''))}</b>", st_body))
+            for su in obl.get("suplementi", []):
+                story.append(Paragraph(f"  - Suplement: {T(su)}", st_small))
+            for gl in obl.get("grupe_lekova", []):
+                story.append(Paragraph(f"  - Terapijski pravac: {T(gl)}", st_small))
+            story.append(Spacer(1, 2))
+
+    story.append(Spacer(1, 10))
+    story.append(
+        Paragraph(
+            T("Napomena: Ovaj izveštaj je informativno-edukativnog karaktera i služi kao stručna podrška uz pregled lekara."),
+            st_small,
+        )
+    )
+
+    doc.build(story)
+    return buf.getvalue()
 
 
 def stilizuj_red_odstupanja(row):
@@ -1087,10 +1336,39 @@ with rezim_tabs[0]:
                 "telefon": telefon_ustanove,
                 "logo_bytes": logo_bajtovi,
             }
+            st.markdown("#### 🖨️ Podešavanje sadržaja PDF izveštaja (izbor lekara / laboranta)")
+            pdf_c1, pdf_c2, pdf_c3 = st.columns(3)
+            with pdf_c1:
+                pdf_samo_odst = st.checkbox(
+                    "U tabeli prikaži SAMO odstupanja",
+                    value=True,
+                    help="Ako je isključeno, u tabeli se prikazuju svi uneti parametri (odstupanja su crvena).",
+                    key="pdf_opt_samo_odst",
+                )
+                pdf_indeksi = st.checkbox("Zdravstveni i klinički indeksi", value=True, key="pdf_opt_indeksi")
+                pdf_ai_tum = st.checkbox("Stručno tumačenje i korelacije", value=True, key="pdf_opt_ai_tum")
+            with pdf_c2:
+                pdf_detaljna = st.checkbox("Detaljno objašnjenje odstupanja", value=True, key="pdf_opt_detaljna")
+                pdf_ishrana = st.checkbox("Preporuke za ishranu i terapiju", value=True, key="pdf_opt_ishrana")
+                pdf_bilje = st.checkbox("Fitoterapija i prirodna podrška", value=True, key="pdf_opt_bilje")
+            with pdf_c3:
+                pdf_jelovnik = st.checkbox("7-dnevni jelovnik (tabela)", value=False, key="pdf_opt_jelovnik")
+                pdf_suplementi = st.checkbox("Smernice za suplemente i lekove", value=False, key="pdf_opt_suplementi")
+
+            opcije_pdf_izbor = {
+                "samo_odstupanja": pdf_samo_odst,
+                "indeksi": pdf_indeksi,
+                "ai_tumacenje": pdf_ai_tum,
+                "detaljna_tumacenja": pdf_detaljna,
+                "ishrana_saveti": pdf_ishrana,
+                "jelovnik_7_dana": pdf_jelovnik,
+                "bilje_i_preporuke": pdf_bilje,
+                "suplementi_smernice": pdf_suplementi,
+            }
+
             _tabela_pdf = _pripremi_tabelu_parametara_za_pdf(uneseni_parametri, rezultat)
             _rezultat_za_pdf = dict(rezultat or {})
             _rezultat_za_pdf["tabela_parametara"] = _tabela_pdf
-            # Koristimo čist, pregledan binarni PDF izveštaj sa tabelom i crvenim isticanjem odstupanja
             pdf_bytes = _generisi_pravi_pdf_sa_tabelom(
                 ime_pacijenta=ime_korisnika,
                 pol=pol,
@@ -1102,6 +1380,7 @@ with rezim_tabs[0]:
                 tezina_kg=float(tezina_kg) if tezina_kg else None,
                 podaci_ustanove=podaci_ustanove_pdf,
                 napomena_lekara=napomena_lekara,
+                opcije_izvestaja=opcije_pdf_izbor,
             )
             st.download_button(
                 label="📥 PREUZMI KOMPLETAN PDF IZVEŠTAJ (sa jelovnikom i preporukama)",
