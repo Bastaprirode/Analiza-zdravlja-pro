@@ -893,10 +893,10 @@ def _build_qr_matrix(data_bytes: bytes) -> list:
 
 def napravi_ips_podatke(iznos_rsd: int, naziv_paketa: str, email_ustanove: str = "", poziv_na_broj: str = "") -> dict:
     import io as _io
-    racun_prikaz = "265-0000000658639-41"
-    racun_ips = "265000000065863941"
-    primalac_ips = "DRAGAN LJUBISAVLJEVIC"
-    primalac_prikaz = "Dragan Ljubisavljević"
+    racun_prikaz = "265-0000006586394-16"
+    racun_ips = "265000000658639416"
+    primalac_ips = "DRAGAN LJUBISAVLJEVIC JAGODINA"
+    primalac_prikaz = "Dragan Ljubisavljević Jagodina"
     iznos_int = int(iznos_rsd)
     iznos_ips = f"RSD{iznos_int},00"
     svrha_raw = f"{naziv_paketa} ({email_ustanove})" if email_ustanove else f"ANALIZA ZDRAVLJA PRO - {naziv_paketa}"
