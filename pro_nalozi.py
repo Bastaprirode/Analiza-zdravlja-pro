@@ -621,276 +621,6 @@ def potrosi_jedan_pristup_za_analizu(email: str) -> Tuple[bool, str]:
 # ---------------------------------------------------------------------------
 # NBS IPS QR GENERATOR (500 RSD / 2.800 RSD / 24.000 RSD)
 # ---------------------------------------------------------------------------
-_QR_EXP = [0] * 512
-_QR_LOG = [0] * 256
-_qr_v = 1
-for _qr_i in range(255):
-    _QR_EXP[_qr_i] = _qr_v
-    _QR_LOG[_qr_v] = _qr_i
-    _qr_v <<= 1
-    if _qr_v & 0x100:
-        _qr_v ^= 0x11D
-for _qr_i in range(255, 512):
-    _QR_EXP[_qr_i] = _QR_EXP[_qr_i - 255]
-
-
-def _gf_mul(a: int, b: int) -> int:
-    if a == 0 or b == 0:
-        return 0
-    return _QR_EXP[(_QR_LOG[a] + _QR_LOG[b]) % 255]
-
-
-def _poly_mul(p: list, q: list) -> list:
-    res = [0] * (len(p) + len(q) - 1)
-    for i, a in enumerate(p):
-        for j, b in enumerate(q):
-            res[i + j] ^= _gf_mul(a, b)
-    return res
-
-
-def _rs_gen_poly(nsym: int) -> list:
-    g = [1]
-    for i in range(nsym):
-        g = _poly_mul(g, [1, _QR_EXP[i]])
-    return g
-
-
-def _rs_encode(msg_in: list, nsym: int) -> list:
-    gen = _rs_gen_poly(nsym)
-    res = list(msg_in) + [0] * nsym
-    for i in range(len(msg_in)):
-        coef = res[i]
-        if coef != 0:
-            for j in range(1, len(gen)):
-                res[i + j] ^= _gf_mul(gen[j], coef)
-    return res[len(msg_in):]
-
-
-_QR_M_SPECS = {
-    1:  (26,  10, 1, 16, 0, 0, []),
-    2:  (44,  16, 1, 28, 0, 0, [6, 18]),
-    3:  (70,  26, 1, 44, 0, 0, [6, 22]),
-    4:  (100, 18, 2, 32, 0, 0, [6, 26]),
-    5:  (134, 24, 2, 43, 0, 0, [6, 30]),
-    6:  (172, 16, 4, 27, 0, 0, [6, 34]),
-    7:  (196, 18, 4, 31, 1, 32, [6, 22, 38]),
-    8:  (242, 22, 2, 38, 2, 39, [6, 24, 42]),
-    9:  (292, 22, 3, 36, 2, 37, [6, 26, 46]),
-    10: (346, 26, 4, 43, 1, 44, [6, 28, 50]),
-}
-_BYTE_CAP_M = {1: 14, 2: 26, 3: 42, 4: 62, 5: 84, 6: 106, 7: 122, 8: 152, 9: 180, 10: 213}
-_FMT_BITS_M = [0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0]
-_VER_BITS = {7: 0x07C94, 8: 0x085BC, 9: 0x09A99, 10: 0x0A4D3}
-
-
-def _build_qr_matrix(data_bytes: bytes) -> list:
-    n_bytes = len(data_bytes)
-    chosen_ver = None
-    for v in range(1, 11):
-        if n_bytes <= _BYTE_CAP_M[v]:
-            chosen_ver = v
-            break
-    if chosen_ver is None:
-        chosen_ver = 10
-        data_bytes = data_bytes[: _BYTE_CAP_M[10]]
-        n_bytes = len(data_bytes)
-
-    _, ec_per_block, g1_n, g1_d, g2_n, g2_d, align_centers = _QR_M_SPECS[chosen_ver]
-    data_cw_total = g1_n * g1_d + g2_n * g2_d
-
-    bits = [0, 1, 0, 0]
-    for b in range(7, -1, -1):
-        bits.append((n_bytes >> b) & 1)
-    for byte_val in data_bytes:
-        for b in range(7, -1, -1):
-            bits.append((byte_val >> b) & 1)
-
-    max_data_bits = data_cw_total * 8
-    bits.extend([0] * min(4, max(0, max_data_bits - len(bits))))
-    while len(bits) % 8 != 0 and len(bits) < max_data_bits:
-        bits.append(0)
-
-    data_codewords = []
-    for i in range(0, len(bits), 8):
-        val = 0
-        for bit in bits[i:i + 8]:
-            val = (val << 1) | bit
-        data_codewords.append(val)
-
-    pad_bytes = [0xEC, 0x11]
-    p_idx = 0
-    while len(data_codewords) < data_cw_total:
-        data_codewords.append(pad_bytes[p_idx % 2])
-        p_idx += 1
-
-    data_blocks, ec_blocks, offset = [], [], 0
-    for _ in range(g1_n):
-        blk = data_codewords[offset:offset + g1_d]
-        offset += g1_d
-        data_blocks.append(blk)
-        ec_blocks.append(_rs_encode(blk, ec_per_block))
-    for _ in range(g2_n):
-        blk = data_codewords[offset:offset + g2_d]
-        offset += g2_d
-        data_blocks.append(blk)
-        ec_blocks.append(_rs_encode(blk, ec_per_block))
-
-    final_cw = []
-    max_d_len = max(len(b) for b in data_blocks)
-    for i in range(max_d_len):
-        for blk in data_blocks:
-            if i < len(blk):
-                final_cw.append(blk[i])
-    for i in range(ec_per_block):
-        for ec_b in ec_blocks:
-            final_cw.append(ec_b[i])
-
-    rem_bits_count = 7 if chosen_ver in (2, 3, 4, 5, 6) else 0
-    final_bits = []
-    for cw in final_cw:
-        for b in range(7, -1, -1):
-            final_bits.append((cw >> b) & 1)
-    final_bits.extend([0] * rem_bits_count)
-
-    size = chosen_ver * 4 + 17
-    grid = [[-1] * size for _ in range(size)]
-    is_func = [[False] * size for _ in range(size)]
-
-    def set_func(r, c, val):
-        if 0 <= r < size and 0 <= c < size:
-            grid[r][c] = 1 if val else 0
-            is_func[r][c] = True
-
-    def place_finder(top_r, left_c):
-        for r in range(-1, 8):
-            for c in range(-1, 8):
-                rr, cc = top_r + r, left_c + c
-                if 0 <= rr < size and 0 <= cc < size:
-                    in_border = (r in (-1, 7) or c in (-1, 7))
-                    in_outer = (r in (0, 6) or c in (0, 6)) and not in_border
-                    in_center = (2 <= r <= 4 and 2 <= c <= 4)
-                    set_func(rr, cc, 1 if (in_outer or in_center) else 0)
-
-    place_finder(0, 0)
-    place_finder(0, size - 7)
-    place_finder(size - 7, 0)
-
-    for idx in range(8, size - 8):
-        v_t = 1 if (idx % 2 == 0) else 0
-        set_func(6, idx, v_t)
-        set_func(idx, 6, v_t)
-
-    if align_centers:
-        for r_c in align_centers:
-            for c_c in align_centers:
-                if (r_c <= 8 and c_c <= 8) or (r_c <= 8 and c_c >= size - 9) or (r_c >= size - 9 and c_c <= 8):
-                    continue
-                for dr in range(-2, 3):
-                    for dc in range(-2, 3):
-                        set_func(r_c + dr, c_c + dc, 1 if (abs(dr) == 2 or abs(dc) == 2 or (dr == 0 and dc == 0)) else 0)
-
-    set_func(size - 8, 8, 1)
-
-    for i in range(15):
-        if i < 6: set_func(i, 8, 0)
-        elif i == 6: set_func(7, 8, 0)
-        elif i == 7: set_func(8, 8, 0)
-        elif i == 8: set_func(8, 7, 0)
-        else: set_func(8, 14 - i, 0)
-        if i < 8: set_func(8, size - 1 - i, 0)
-        else: set_func(size - 15 + i, 8, 0)
-
-    if chosen_ver >= 7:
-        for i in range(18):
-            r_v, c_v = i // 3, size - 11 + (i % 3)
-            set_func(r_v, c_v, 0)
-            set_func(c_v, r_v, 0)
-
-    bit_idx, n_bits, col, upward = 0, len(final_bits), size - 1, True
-    while col > 0:
-        if col == 6:
-            col -= 1
-        for step in range(size):
-            row = (size - 1 - step) if upward else step
-            for c_off in (0, -1):
-                c_cur = col + c_off
-                if not is_func[row][c_cur]:
-                    grid[row][c_cur] = final_bits[bit_idx] if bit_idx < n_bits else 0
-                    bit_idx += 1
-        col -= 2
-        upward = not upward
-
-    def mask_cond(m_id, r, c):
-        if m_id == 0: return (r + c) % 2 == 0
-        if m_id == 1: return r % 2 == 0
-        if m_id == 2: return c % 3 == 0
-        if m_id == 3: return (r + c) % 3 == 0
-        if m_id == 4: return ((r // 2) + (c // 3)) % 2 == 0
-        if m_id == 5: return ((r * c) % 2) + ((r * c) % 3) == 0
-        if m_id == 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 == 0
-        if m_id == 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 == 0
-        return False
-
-    def penalty_score(m_grid):
-        score = 0
-        for r in range(size):
-            run = 1
-            for c in range(1, size):
-                if m_grid[r][c] == m_grid[r][c - 1]:
-                    run += 1
-                else:
-                    if run >= 5: score += 3 + (run - 5)
-                    run = 1
-            if run >= 5: score += 3 + (run - 5)
-        for c in range(size):
-            run = 1
-            for r in range(1, size):
-                if m_grid[r][c] == m_grid[r - 1][c]:
-                    run += 1
-                else:
-                    if run >= 5: score += 3 + (run - 5)
-                    run = 1
-            if run >= 5: score += 3 + (run - 5)
-        for r in range(size - 1):
-            for c in range(size - 1):
-                v = m_grid[r][c]
-                if v == m_grid[r][c + 1] == m_grid[r + 1][c] == m_grid[r + 1][c + 1]:
-                    score += 3
-        return score
-
-    def apply_fmt_ver(m_grid, m_id):
-        fmt = _FMT_BITS_M[m_id]
-        coords_1 = [(0, 8), (1, 8), (2, 8), (3, 8), (4, 8), (5, 8), (7, 8), (8, 8), (8, 7), (8, 5), (8, 4), (8, 3), (8, 2), (8, 1), (8, 0)]
-        coords_2 = [(8, size - 1), (8, size - 2), (8, size - 3), (8, size - 4), (8, size - 5), (8, size - 6), (8, size - 7), (size - 7, 8), (size - 6, 8), (size - 5, 8), (size - 4, 8), (size - 3, 8), (size - 2, 8), (size - 1, 8)]
-        for bit_pos in range(14, -1, -1):
-            b_val = (fmt >> bit_pos) & 1
-            r1, c1 = coords_1[14 - bit_pos]
-            m_grid[r1][c1] = b_val
-        for idx_c2, (r2, c2) in enumerate(coords_2):
-            m_grid[r2][c2] = (fmt >> (14 - idx_c2)) & 1
-        if chosen_ver >= 7:
-            v_bits = _VER_BITS[chosen_ver]
-            for i in range(18):
-                b_val = (v_bits >> i) & 1
-                r_v, c_v = i // 3, size - 11 + (i % 3)
-                m_grid[r_v][c_v] = b_val
-                m_grid[c_v][r_v] = b_val
-
-    best_pen, best_grid = 10**9, None
-    for m_id in range(8):
-        cand = [row[:] for row in grid]
-        for r in range(size):
-            for c in range(size):
-                if not is_func[r][c] and mask_cond(m_id, r, c):
-                    cand[r][c] ^= 1
-        apply_fmt_ver(cand, m_id)
-        pen = penalty_score(cand)
-        if pen < best_pen:
-            best_pen = pen
-            best_grid = cand
-    return best_grid
-
-
 def _ips_cist_tekst(s: str, max_len: int) -> str:
     repl = {
         "č": "c", "ć": "c", "š": "s", "ž": "z", "đ": "d",
@@ -944,22 +674,18 @@ def napravi_ips_podatke(iznos_rsd: int, naziv_paketa: str, email_ustanove: str =
 
 def generisi_ips_qr_png_bytes(iznos_rsd: int, naziv_paketa: str, email_ustanove: str = "", poziv_na_broj: str = "") -> bytes:
     import io as _io
-    from PIL import Image, ImageDraw
+    import qrcode
 
     info = napravi_ips_podatke(iznos_rsd, naziv_paketa, email_ustanove, poziv_na_broj)
-    matrix = _build_qr_matrix(info["payload"].encode("ascii"))
-    box_size = 9
-    border = 4
-    n = len(matrix)
-    px = (n + 2 * border) * box_size
-    img = Image.new("RGB", (px, px), "white")
-    draw = ImageDraw.Draw(img)
-    for r in range(n):
-        for c in range(n):
-            if matrix[r][c] == 1:
-                x0 = (c + border) * box_size
-                y0 = (r + border) * box_size
-                draw.rectangle([x0, y0, x0 + box_size - 1, y0 + box_size - 1], fill="black")
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=9,
+        border=4,
+    )
+    qr.add_data(info["payload"])
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
     buf = _io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -1048,8 +774,8 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
         podrazumevani_email = nalog.get("email", "") if nalog else ""
         poziv_br = st.text_input(
             "Poziv na broj / šifra uplate (opciono):",
-            value=podrazumevani_email,
-            placeholder="Npr. ordinacija@primer.rs ili šifra uplate",
+            value="",
+            placeholder="Npr. 2026-01 ili šifra uplate",
             key="pro_poziv_br",
         )
 
@@ -1060,34 +786,38 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
             email_ustanove=podrazumevani_email,
             poziv_na_broj=poziv_br,
         )
-        qr_png_b = generisi_ips_qr_png_bytes(
-            iznos_rsd=paket_obj["cena_rsd"],
-            naziv_paketa=paket_obj["naziv"],
-            email_ustanove=podrazumevani_email,
-            poziv_na_broj=poziv_br,
-        )
 
         from PIL import Image as _PilImage
         import io as _ioStd
-        qr_pil_img = _PilImage.open(_ioStd.BytesIO(qr_png_b))
 
         st.success(f"Izabrani iznos za uplatu: **{ips_info['iznos_formatiran']}** ({paket_obj['naziv']})")
 
         q_col1, q_col2 = st.columns([1, 1.45])
         with q_col1:
-            st.image(
-                qr_pil_img,
-                caption=f"IPS QR kod za {ips_info['iznos_formatiran']} — račun {ips_info['racun']}",
-                width=220,
-            )
-            st.download_button(
-                label=f"⬇️ Preuzmi IPS QR ({ips_info['iznos_rsd']} RSD)",
-                data=qr_png_b,
-                file_name=f"ips_qr_{ips_info['iznos_rsd']}_rsd.png",
-                mime="image/png",
-                use_container_width=True,
-                key=f"dl_ips_qr_{izbor_paketa}_{ips_info['iznos_rsd']}",
-            )
+            try:
+                qr_png_b = generisi_ips_qr_png_bytes(
+                    iznos_rsd=paket_obj["cena_rsd"],
+                    naziv_paketa=paket_obj["naziv"],
+                    email_ustanove=podrazumevani_email,
+                    poziv_na_broj=poziv_br,
+                )
+                qr_pil_img = _PilImage.open(_ioStd.BytesIO(qr_png_b))
+                st.image(
+                    qr_pil_img,
+                    caption=f"IPS QR kod za {ips_info['iznos_formatiran']} — račun {ips_info['racun']}",
+                    width=220,
+                )
+                st.download_button(
+                    label=f"⬇️ Preuzmi IPS QR ({ips_info['iznos_rsd']} RSD)",
+                    data=qr_png_b,
+                    file_name=f"ips_qr_{ips_info['iznos_rsd']}_rsd.png",
+                    mime="image/png",
+                    use_container_width=True,
+                    key=f"dl_ips_qr_{izbor_paketa}_{ips_info['iznos_rsd']}",
+                )
+            except Exception as qr_err:
+                st.warning(f"Dodajte `qrcode[pil]` u `requirements.txt` za prikaz QR slike ({qr_err}).")
+
         with q_col2:
             st.markdown(
                 f"""
@@ -1113,10 +843,13 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
             for col_t, k_t in [(t500, "pojedinacna"), (t2800, "mesecni"), (t24000, "godisnji")]:
                 p_t = PAKETI_PRO[k_t]
                 info_t = napravi_ips_podatke(p_t["cena_rsd"], p_t["naziv"], podrazumevani_email, poziv_br)
-                b_t = generisi_ips_qr_png_bytes(p_t["cena_rsd"], p_t["naziv"], podrazumevani_email, poziv_br)
                 with col_t:
                     st.markdown(f"**{info_t['iznos_formatiran']}**")
-                    st.image(_PilImage.open(_ioStd.BytesIO(b_t)), caption=p_t["naziv"], width=165)
+                    try:
+                        b_t = generisi_ips_qr_png_bytes(p_t["cena_rsd"], p_t["naziv"], podrazumevani_email, poziv_br)
+                        st.image(_PilImage.open(_ioStd.BytesIO(b_t)), caption=p_t["naziv"], width=165)
+                    except Exception:
+                        pass
                     st.caption(f"Račun: {info_t['racun']}")
                     st.code(info_t["payload"], language="text")
 
