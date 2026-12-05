@@ -522,6 +522,7 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
             "naziv": nalog.get("naziv_ustanove", ""),
             "adresa": nalog.get("adresa", ""),
             "telefon": nalog.get("telefon", ""),
+            "logo_b64": nalog.get("logo_b64", ""),
         }
     return {}
 
@@ -558,3 +559,159 @@ def importuj_bazu_json(sadrzaj_json: str, zameni_postojece: bool = False) -> Tup
 
     sacuvaj_bazu_naloga(baza)
     return True, f"Uspešno uvezeno {len(uvoz_nalozi)} naloga i {len(uvoz_zahtevi)} zahteva za uplate."
+
+
+def _normalizuj_kljuc_pacijenta(ime: str, pol: str = "", godine: int = 0) -> str:
+    ime_c = " ".join((ime or "").strip().lower().split())
+    pol_c = (pol or "").strip().lower()
+    if ime_c:
+        return f"{ime_c}|{pol_c}|{int(godine or 0)}"
+    return f"pacijent|{pol_c}|{int(godine or 0)}"
+
+
+def sacuvaj_logo_naloga(email: str, logo_bytes: Optional[bytes]) -> None:
+    email_c = (email or "").strip().lower()
+    if not email_c:
+        return
+    baza = ucitaj_bazu_naloga()
+    nalog = baza.get("nalozi", {}).get(email_c)
+    if not nalog:
+        return
+    if logo_bytes:
+        nalog["logo_b64"] = base64.b64encode(logo_bytes).decode("ascii")
+    sacuvaj_bazu_naloga(baza)
+
+
+def dohvati_logo_naloga(email: str) -> Optional[bytes]:
+    email_c = (email or "").strip().lower()
+    if not email_c:
+        return None
+    baza = ucitaj_bazu_naloga()
+    nalog = baza.get("nalozi", {}).get(email_c)
+    if not nalog:
+        return None
+    b64_str = nalog.get("logo_b64")
+    if not b64_str:
+        return None
+    try:
+        return base64.b64decode(b64_str.encode("ascii"))
+    except Exception:
+        return None
+
+
+def _dohvati_pacijente_naloga_dict(baza: Dict[str, Any], email_c: str) -> Dict[str, Any]:
+    baza.setdefault("pacijenti_po_nalogu", {})
+    baza["pacijenti_po_nalogu"].setdefault(email_c, {})
+    return baza["pacijenti_po_nalogu"][email_c]
+
+
+def sacuvaj_posetu_i_analizu_pacijentu(
+    email: str,
+    ime_pacijenta: str,
+    pol: str,
+    godine: int,
+    visina_cm: float = 0.0,
+    tezina_kg: float = 0.0,
+    simptomi: str = "",
+    napomena_lekara: str = "",
+    parametri: Optional[Dict[str, float]] = None,
+    rezultat_analize: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, str]:
+    email_c = (email or "").strip().lower()
+    if not email_c:
+        return False, "Nalog ustanove nije aktivan."
+
+    baza = ucitaj_bazu_naloga()
+    if email_c not in baza.get("nalozi", {}):
+        return False, "Nalog ustanove nije pronađen."
+
+    pac_mapa = _dohvati_pacijente_naloga_dict(baza, email_c)
+    ime_c = " ".join((ime_pacijenta or "").strip().split())
+    if not ime_c:
+        ime_c = f"Pacijent ({pol}, {int(godine or 0)} god.)"
+
+    kljuc = _normalizuj_kljuc_pacijenta(ime_c, pol, int(godine or 0))
+    sada_str = _sada().strftime("%d.%m.%Y. %H:%M")
+
+    postojece = pac_mapa.get(kljuc, {
+        "id": kljuc,
+        "ime": ime_c,
+        "pol": pol or "Muškarac",
+        "godine": int(godine or 45),
+        "visina_cm": float(visina_cm or 0.0),
+        "tezina_kg": float(tezina_kg or 0.0),
+        "simptomi": (simptomi or "").strip(),
+        "poslednja_napomena": (napomena_lekara or "").strip(),
+        "prva_poseta": sada_str,
+        "poslednja_poseta": sada_str,
+        "posete": [],
+        "analize": [],
+    })
+
+    postojece["ime"] = ime_c
+    postojece["pol"] = pol or postojece.get("pol", "Muškarac")
+    postojece["godine"] = int(godine or postojece.get("godine", 45))
+    if visina_cm and float(visina_cm) > 0:
+        postojece["visina_cm"] = float(visina_cm)
+    if tezina_kg and float(tezina_kg) > 0:
+        postojece["tezina_kg"] = float(tezina_kg)
+    if (simptomi or "").strip():
+        postojece["simptomi"] = simptomi.strip()
+    if (napomena_lekara or "").strip():
+        postojece["poslednja_napomena"] = napomena_lekara.strip()
+    postojece["poslednja_poseta"] = sada_str
+
+    poseta_zapis = {
+        "datum": sada_str,
+        "simptomi": (simptomi or "").strip(),
+        "napomena_lekara": (napomena_lekara or "").strip(),
+        "visina_cm": float(visina_cm or postojece.get("visina_cm", 0.0)),
+        "tezina_kg": float(tezina_kg or postojece.get("tezina_kg", 0.0)),
+        "broj_parametara": len(parametri or {}),
+        "odstupanja_broj": len((rezultat_analize or {}).get("odstupanja", [])),
+    }
+    postojece.setdefault("posete", []).insert(0, poseta_zapis)
+
+    analiza_zapis = {
+        "datum": sada_str,
+        "parametri": dict(parametri or {}),
+        "odstupanja_broj": len((rezultat_analize or {}).get("odstupanja", [])),
+        "datum_kontrole": (rezultat_analize or {}).get("datum_kontrole", "-"),
+        "sazetak": str((rezultat_analize or {}).get("ai_tumacenje", ""))[:600],
+        "simptomi": (simptomi or "").strip(),
+        "napomena_lekara": (napomena_lekara or "").strip(),
+    }
+    postojece.setdefault("analize", []).insert(0, analiza_zapis)
+
+    pac_mapa[kljuc] = postojece
+    sacuvaj_bazu_naloga(baza)
+    return True, f"Sačuvana poseta i analiza za pacijenta: {ime_c}"
+
+
+def pretrazi_pacijente_naloga(email: str, upit: str = "") -> List[Dict[str, Any]]:
+    email_c = (email or "").strip().lower()
+    if not email_c:
+        return []
+    baza = ucitaj_bazu_naloga()
+    pac_mapa = _dohvati_pacijente_naloga_dict(baza, email_c)
+    upit_c = (upit or "").strip().lower()
+    rezultati = []
+    for p in pac_mapa.values():
+        if not isinstance(p, dict):
+            continue
+        if upit_c:
+            hay = f"{p.get('ime', '')} {p.get('pol', '')} {p.get('godine', '')} {p.get('simptomi', '')} {p.get('poslednja_napomena', '')}".lower()
+            if upit_c not in hay:
+                continue
+        rezultati.append(p)
+    rezultati.sort(key=lambda x: str(x.get("poslednja_poseta", "")), reverse=True)
+    return rezultati
+
+
+def dohvati_pacijenta_naloga(email: str, pacijent_id: str) -> Optional[Dict[str, Any]]:
+    email_c = (email or "").strip().lower()
+    if not email_c or not pacijent_id:
+        return None
+    baza = ucitaj_bazu_naloga()
+    pac_mapa = _dohvati_pacijente_naloga_dict(baza, email_c)
+    return pac_mapa.get(pacijent_id)

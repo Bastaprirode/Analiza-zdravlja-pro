@@ -56,6 +56,11 @@ try:
         odbij_zahtev_za_uplatu,
         eksportuj_bazu_json,
         importuj_bazu_json,
+        sacuvaj_logo_naloga,
+        dohvati_logo_naloga,
+        sacuvaj_posetu_i_analizu_pacijentu,
+        pretrazi_pacijente_naloga,
+        dohvati_pacijenta_naloga,
     )
 except Exception:
     PAKETI_PRO = {
@@ -116,6 +121,21 @@ except Exception:
 
     def importuj_bazu_json(_s: str, zameni_postojece: bool = False):
         return False, "Modul pro_nalozi nije dostupan."
+
+    def sacuvaj_logo_naloga(_email: str, _logo_bytes):
+        return None
+
+    def dohvati_logo_naloga(_email: str):
+        return None
+
+    def sacuvaj_posetu_i_analizu_pacijentu(**_kwargs):
+        return False, "Modul pro_nalozi nije dostupan."
+
+    def pretrazi_pacijente_naloga(_email: str, _upit: str = ""):
+        return []
+
+    def dohvati_pacijenta_naloga(_email: str, _pac_id: str):
+        return None
 
 
 st.set_page_config(
@@ -206,6 +226,10 @@ if "istorija_analiza" not in st.session_state:
     st.session_state["istorija_analiza"] = []
 if "admin_ulogovan" not in st.session_state:
     st.session_state["admin_ulogovan"] = False
+if "ucitani_nalog_email" not in st.session_state:
+    st.session_state["ucitani_nalog_email"] = ""
+if "izabrani_pacijent_id" not in st.session_state:
+    st.session_state["izabrani_pacijent_id"] = ""
 
 
 def _dohvati_admin_lozinku() -> str:
@@ -234,6 +258,18 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 ustanova_iz_naloga = prikazi_pro_nalog_i_pakete_ui() or {}
+akt_email_za_profil = str(ustanova_iz_naloga.get("email") or "").strip().lower()
+if akt_email_za_profil and st.session_state.get("ucitani_nalog_email") != akt_email_za_profil:
+    st.session_state["ucitani_nalog_email"] = akt_email_za_profil
+    st.session_state["pro_naziv_ustanove"] = ustanova_iz_naloga.get("naziv", "")
+    st.session_state["pro_adresa_ustanove"] = ustanova_iz_naloga.get("adresa", "")
+    st.session_state["pro_telefon_ustanove"] = ustanova_iz_naloga.get("telefon", "")
+    sacuvani_logo = dohvati_logo_naloga(akt_email_za_profil)
+    st.session_state["sacuvani_logo_bytes"] = sacuvani_logo
+    st.session_state["izabrani_pacijent_id"] = ""
+elif not akt_email_za_profil:
+    st.session_state["ucitani_nalog_email"] = ""
+    st.session_state["sacuvani_logo_bytes"] = None
 st.divider()
 
 with st.sidebar:
@@ -269,22 +305,101 @@ with st.sidebar:
         key="pro_napomena_lekara",
     )
 
+    if akt_email_za_profil and st.session_state.get("sacuvani_logo_bytes"):
+        st.image(st.session_state["sacuvani_logo_bytes"], caption="Sačuvani logo ustanove", width=150)
+
     st.divider()
     st.header("👤 Podaci o pacijentu")
-    ime_korisnika = st.text_input("Ime i prezime (opciono, za PDF)", placeholder="Npr. Marko Marković")
-    pol = st.radio("Pol (obavezno zbog referentnih vrednosti):", ["Muškarac", "Žena"], horizontal=True)
-    godine = st.number_input("Godine starosti:", min_value=1, max_value=120, value=45, step=1)
+
+    if akt_email_za_profil:
+        with st.expander("🔎 Baza pacijenata ustanove (pretraga i istorija)", expanded=True):
+            upit_pac = st.text_input(
+                "Pretraži pacijenta po imenu, tegobama ili napomeni:",
+                placeholder="Npr. Marko, anemija, dijabetes...",
+                key="pretraga_pacijenta_input",
+            )
+            pronadjeni_pac = pretrazi_pacijente_naloga(akt_email_za_profil, upit_pac)
+            if pronadjeni_pac:
+                opcije_ids = [""] + [p["id"] for p in pronadjeni_pac]
+                mapa_opisa = {"": "-- Izaberite pacijenta iz baze --"}
+                for p_item in pronadjeni_pac:
+                    mapa_opisa[p_item["id"]] = (
+                        f"{p_item.get('ime')} ({p_item.get('pol')}, {p_item.get('godine')} god.) — "
+                        f"poseta: {p_item.get('poslednja_poseta', '-')}, analiza: {len(p_item.get('analize', []))}"
+                    )
+                trenutni_sel = st.session_state.get("izabrani_pacijent_id", "")
+                if trenutni_sel not in opcije_ids:
+                    trenutni_sel = ""
+                izabrani_id = st.selectbox(
+                    "Pronađeni pacijenti:",
+                    options=opcije_ids,
+                    index=opcije_ids.index(trenutni_sel),
+                    format_func=lambda k: mapa_opisa.get(k, k),
+                    key="sb_izabrani_pacijent",
+                )
+                if izabrani_id and izabrani_id != st.session_state.get("izabrani_pacijent_id"):
+                    st.session_state["izabrani_pacijent_id"] = izabrani_id
+                    p_sel = dohvati_pacijenta_naloga(akt_email_za_profil, izabrani_id)
+                    if p_sel:
+                        st.session_state["pac_ime_input"] = str(p_sel.get("ime", ""))
+                        st.session_state["pac_pol_radio"] = p_sel.get("pol", "Muškarac") if p_sel.get("pol", "Muškarac") in ["Muškarac", "Žena"] else "Muškarac"
+                        st.session_state["pac_godine_input"] = int(p_sel.get("godine", 45) or 45)
+                        st.session_state["pac_visina_input"] = float(p_sel.get("visina_cm", 0.0) or 0.0)
+                        st.session_state["pac_tezina_input"] = float(p_sel.get("tezina_kg", 0.0) or 0.0)
+                        st.session_state["pac_simptomi_input"] = str(p_sel.get("simptomi", ""))
+                        if str(p_sel.get("poslednja_napomena", "")).strip():
+                            st.session_state["pro_napomena_lekara"] = str(p_sel.get("poslednja_napomena", ""))
+                        poslednja_an = (p_sel.get("analize") or [{}])[0]
+                        if isinstance(poslednja_an, dict) and poslednja_an.get("parametri"):
+                            st.session_state["ocr_vrednosti"] = dict(poslednja_an["parametri"])
+                            for k_st in list(st.session_state.keys()):
+                                if k_st.startswith("param_"):
+                                    del st.session_state[k_st]
+                            for p_k_a, p_v_a in poslednja_an["parametri"].items():
+                                st.session_state[f"param_{p_k_a}"] = float(p_v_a)
+                        st.rerun()
+                elif not izabrani_id and st.session_state.get("izabrani_pacijent_id"):
+                    st.session_state["izabrani_pacijent_id"] = ""
+
+                aktivni_pac_obj = dohvati_pacijenta_naloga(akt_email_za_profil, st.session_state.get("izabrani_pacijent_id", ""))
+                if aktivni_pac_obj:
+                    st.markdown(f"**📋 Posete ({len(aktivni_pac_obj.get('posete', []))}) i prethodne analize ({len(aktivni_pac_obj.get('analize', []))})**")
+                    for idx_pos, pos_item in enumerate(aktivni_pac_obj.get("posete", [])[:5], start=1):
+                        st.caption(
+                            f"• Poseta #{idx_pos} ({pos_item.get('datum')}): parametara {pos_item.get('broj_parametara', 0)}, "
+                            f"odstupanja {pos_item.get('odstupanja_broj', 0)}"
+                        )
+                    for idx_an, an_item in enumerate(aktivni_pac_obj.get("analize", [])[:5], start=1):
+                        with st.expander(f"🧪 Analiza #{idx_an} — {an_item.get('datum')} (odstupanja: {an_item.get('odstupanja_broj', 0)})", expanded=False):
+                            st.caption(f"Kontrola: {an_item.get('datum_kontrole', '-')}")
+                            if an_item.get("parametri"):
+                                st.json(an_item["parametri"])
+                            if st.button("Učitaj parametre ove analize", key=f"btn_ucitaj_an_{idx_an}"):
+                                st.session_state["ocr_vrednosti"] = dict(an_item["parametri"])
+                                for k_st in list(st.session_state.keys()):
+                                    if k_st.startswith("param_"):
+                                        del st.session_state[k_st]
+                                for p_k_a, p_v_a in an_item["parametri"].items():
+                                    st.session_state[f"param_{p_k_a}"] = float(p_v_a)
+                                st.rerun()
+            else:
+                st.caption("Još nema sačuvanih pacijenata za ovaj nalog (čuvaju se automatski pri pokretanju analize).")
+
+    ime_korisnika = st.text_input("Ime i prezime (opciono, za PDF)", placeholder="Npr. Marko Marković", key="pac_ime_input")
+    pol = st.radio("Pol (obavezno zbog referentnih vrednosti):", ["Muškarac", "Žena"], horizontal=True, key="pac_pol_radio")
+    godine = st.number_input("Godine starosti:", min_value=1, max_value=120, value=45, step=1, key="pac_godine_input")
 
     col_vt1, col_vt2 = st.columns(2)
     with col_vt1:
-        visina_cm = st.number_input("Visina (cm):", min_value=0.0, max_value=250.0, value=0.0, step=1.0)
+        visina_cm = st.number_input("Visina (cm):", min_value=0.0, max_value=250.0, value=0.0, step=1.0, key="pac_visina_input")
     with col_vt2:
-        tezina_kg = st.number_input("Težina (kg):", min_value=0.0, max_value=300.0, value=0.0, step=0.5)
+        tezina_kg = st.number_input("Težina (kg):", min_value=0.0, max_value=300.0, value=0.0, step=0.5, key="pac_tezina_input")
 
     simptomi = st.text_area(
         "Tegobe, simptomi ili lekovi koje već pijete:",
         placeholder="Npr. umor, diskus hernija, išijas, stenoza, pijem aspirin / metformin...",
         height=105,
+        key="pac_simptomi_input",
     )
 
     st.divider()
@@ -518,6 +633,19 @@ with rezim_tabs[0]:
                     "parametri": dict(uneseni_parametri),
                     "odstupanja_broj": len(rezultat["odstupanja"]),
                 })
+                if akt_email_za_profil:
+                    sacuvaj_posetu_i_analizu_pacijentu(
+                        email=akt_email_za_profil,
+                        ime_pacijenta=ime_korisnika,
+                        pol=pol,
+                        godine=int(godine),
+                        visina_cm=float(visina_cm),
+                        tezina_kg=float(tezina_kg),
+                        simptomi=simptomi,
+                        napomena_lekara=napomena_lekara,
+                        parametri=uneseni_parametri,
+                        rezultat_analize=rezultat,
+                    )
 
             st.success(
                 f"Analiza završena! Obrađeno **{len(rezultat['svi_rezultati'])}** parametara, "
@@ -683,7 +811,13 @@ with rezim_tabs[0]:
                             st.caption(f"Napomena: {obl_ui['napomena']}")
 
             st.divider()
-            logo_bajtovi = logo_fajl.getvalue() if logo_fajl is not None else None
+            if logo_fajl is not None:
+                logo_bajtovi = logo_fajl.getvalue()
+                if akt_email_za_profil:
+                    sacuvaj_logo_naloga(akt_email_za_profil, logo_bajtovi)
+                    st.session_state["sacuvani_logo_bytes"] = logo_bajtovi
+            else:
+                logo_bajtovi = st.session_state.get("sacuvani_logo_bytes")
             podaci_ustanove_pdf = {
                 "naziv": naziv_ustanove,
                 "adresa": adresa_ustanove,
