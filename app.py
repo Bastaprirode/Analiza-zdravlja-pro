@@ -298,8 +298,11 @@ with st.sidebar:
             key="pro_logo_upload",
         )
 
+    if "ucitana_napomena_pacijenta" not in st.session_state:
+        st.session_state["ucitana_napomena_pacijenta"] = ""
     napomena_lekara = st.text_area(
         "🩺 Napomena lekara / laboranta (štampa se u PDF-u):",
+        value=st.session_state.get("ucitana_napomena_pacijenta", ""),
         placeholder="Unesite stručnu napomenu, komentar uz nalaz ili preporuku za pacijenta...",
         height=110,
         key="pro_napomena_lekara",
@@ -348,7 +351,7 @@ with st.sidebar:
                         st.session_state["pac_tezina_input"] = float(p_sel.get("tezina_kg", 0.0) or 0.0)
                         st.session_state["pac_simptomi_input"] = str(p_sel.get("simptomi", ""))
                         if str(p_sel.get("poslednja_napomena", "")).strip():
-                            st.session_state["pro_napomena_lekara"] = str(p_sel.get("poslednja_napomena", ""))
+                            st.session_state["ucitana_napomena_pacijenta"] = str(p_sel.get("poslednja_napomena", ""))
                         poslednja_an = (p_sel.get("analize") or [{}])[0]
                         if isinstance(poslednja_an, dict) and poslednja_an.get("parametri"):
                             st.session_state["ocr_vrednosti"] = dict(poslednja_an["parametri"])
