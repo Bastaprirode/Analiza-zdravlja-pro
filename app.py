@@ -829,28 +829,28 @@ with st.sidebar:
             "Dijagnoza (MKB-10 šifra i naziv):",
             value=st.session_state.get("ucitana_dijagnoza_pacijenta", ""),
             placeholder="Npr. E11 - Diabetes mellitus tip 2 / D50 - Sideropenijska anemija",
-            key="pro_dijagnoza_lekara",
+            key=f"pro_dijagnoza_lekara_{st.session_state.get('izabrani_pacijent_id', 'default')}",
         )
         nalaz_misljenje_lekara = st.text_area(
             "Nalaz i mišljenje lekara / specijaliste:",
             value=st.session_state.get("ucitani_nalaz_misljenje_pacijenta", ""),
             placeholder="Objektivni nalaz, kliničko mišljenje, preporučene dodatne pretrage...",
             height=95,
-            key="pro_nalaz_misljenje_lekara",
+            key=f"pro_nalaz_misljenje_lekara_{st.session_state.get('izabrani_pacijent_id', 'default')}",
         )
         terapija_lekovi_lekara = st.text_area(
             "Spisak date terapije i lekova (doziranje):",
             value=st.session_state.get("ucitana_terapija_pacijenta", ""),
             placeholder="Npr. 1. Gluformin 1000 mg 2x1 uz obrok\n2. Heferol 350 mg 1x1 ujutru pre jela...",
             height=95,
-            key="pro_terapija_lekovi_lekara",
+            key=f"pro_terapija_lekovi_lekara_{st.session_state.get('izabrani_pacijent_id', 'default')}",
         )
         napomena_lekara = st.text_area(
             "Dodatna napomena lekara / laboranta:",
             value=st.session_state.get("ucitana_napomena_pacijenta", ""),
             placeholder="Kontrola za 4 nedelje, režim ishrane, upozorenja...",
             height=75,
-            key="pro_napomena_lekara",
+            key=f"pro_napomena_lekara_{st.session_state.get('izabrani_pacijent_id', 'default')}",
         )
         if akt_email_za_profil:
             if st.button("💾 Sačuvaj dijagnozu, nalaz i terapiju u karton", use_container_width=True, key="btn_sacuvaj_lekarski_karton"):
@@ -921,10 +921,6 @@ with st.sidebar:
                         st.session_state["ucitani_nalaz_misljenje_pacijenta"] = str(p_sel.get("poslednji_nalaz_misljenje", ""))
                         st.session_state["ucitana_terapija_pacijenta"] = str(p_sel.get("poslednja_terapija_lekovi", ""))
                         st.session_state["ucitana_napomena_pacijenta"] = str(p_sel.get("poslednja_napomena", ""))
-                        st.session_state["pro_dijagnoza_lekara"] = str(p_sel.get("poslednja_dijagnoza", ""))
-                        st.session_state["pro_nalaz_misljenje_lekara"] = str(p_sel.get("poslednji_nalaz_misljenje", ""))
-                        st.session_state["pro_terapija_lekovi_lekara"] = str(p_sel.get("poslednja_terapija_lekovi", ""))
-                        st.session_state["pro_napomena_lekara"] = str(p_sel.get("poslednja_napomena", ""))
                         poslednja_an = (p_sel.get("analize") or [{}])[0]
                         if isinstance(poslednja_an, dict) and poslednja_an.get("parametri"):
                             st.session_state["ocr_vrednosti"] = dict(poslednja_an["parametri"])
