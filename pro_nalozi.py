@@ -53,19 +53,149 @@ def _parse_dt(v: Optional[str]) -> Optional[datetime]:
         return None
 
 
+def _dohvati_database_url() -> str:
+    try:
+        if "DATABASE_URL" in st.secrets and str(st.secrets["DATABASE_URL"]).strip():
+            return str(st.secrets["DATABASE_URL"]).strip()
+    except Exception:
+        pass
+    return os.environ.get("DATABASE_URL", "").strip()
+
+
+def _otvori_pg_konekciju(db_url: str):
+    if not db_url:
+        return None
+    try:
+        import psycopg
+        return psycopg.connect(db_url, autocommit=True)
+    except Exception:
+        try:
+            import psycopg2
+            conn = psycopg2.connect(db_url)
+            conn.autocommit = True
+            return conn
+        except Exception:
+            return None
+
+
+def _ucitaj_iz_pg_baze(db_url: str) -> Optional[Dict[str, Any]]:
+    conn = _otvori_pg_konekciju(db_url)
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pro_baza_stanje (
+                    id INTEGER PRIMARY KEY,
+                    podaci_json TEXT NOT NULL,
+                    azurirano TIMESTAMPTZ DEFAULT NOW()
+                );
+                """
+            )
+            cur.execute("SELECT podaci_json FROM pro_baza_stanje WHERE id = 1;")
+            row = cur.fetchone()
+            if row and row[0]:
+                ucitano = json.loads(row[0])
+                if isinstance(ucitano, dict):
+                    return ucitano
+        return {"nalozi": {}, "zahtevi_uplata": []}
+    except Exception:
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _sacuvaj_u_pg_bazu(db_url: str, baza: Dict[str, Any]) -> bool:
+    conn = _otvori_pg_konekciju(db_url)
+    if conn is None:
+        return False
+    try:
+        payload = json.dumps(baza, ensure_ascii=False)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pro_baza_stanje (
+                    id INTEGER PRIMARY KEY,
+                    podaci_json TEXT NOT NULL,
+                    azurirano TIMESTAMPTZ DEFAULT NOW()
+                );
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO pro_baza_stanje (id, podaci_json, azurirano)
+                VALUES (1, %s, NOW())
+                ON CONFLICT (id) DO UPDATE
+                SET podaci_json = EXCLUDED.podaci_json,
+                    azurirano = NOW();
+                """,
+                (payload,),
+            )
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _ucitaj_lokalni_json() -> Dict[str, Any]:
+    baza: Dict[str, Any] = {"nalozi": {}, "zahtevi_uplata": []}
+    if os.path.exists(LOKALNI_FAJL_NALOGA):
+        try:
+            with open(LOKALNI_FAJL_NALOGA, "r", encoding="utf-8") as f:
+                ucitano = json.load(f)
+                if isinstance(ucitano, dict):
+                    baza["nalozi"] = ucitano.get("nalozi", {})
+                    baza["zahtevi_uplata"] = ucitano.get("zahtevi_uplata", [])
+                    if "pacijenti_po_nalogu" in ucitano:
+                        baza["pacijenti_po_nalogu"] = ucitano.get("pacijenti_po_nalogu", {})
+        except Exception:
+            pass
+    return baza
+
+
+def _upisi_lokalni_json(baza: Dict[str, Any]) -> None:
+    try:
+        with open(LOKALNI_FAJL_NALOGA, "w", encoding="utf-8") as f:
+            json.dump(baza, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 def ucitaj_bazu_naloga() -> Dict[str, Any]:
     if "pro_baza_memorija" not in st.session_state:
         baza: Dict[str, Any] = {"nalozi": {}, "zahtevi_uplata": []}
-        if os.path.exists(LOKALNI_FAJL_NALOGA):
-            try:
-                with open(LOKALNI_FAJL_NALOGA, "r", encoding="utf-8") as f:
-                    ucitano = json.load(f)
-                    if isinstance(ucitano, dict):
-                        baza["nalozi"] = ucitano.get("nalozi", {})
-                        baza["zahtevi_uplata"] = ucitano.get("zahtevi_uplata", [])
-            except Exception:
-                pass
-        for em, nal in baza["nalozi"].items():
+        db_url = _dohvati_database_url()
+        pg_baza = _ucitaj_iz_pg_baze(db_url) if db_url else None
+        lokalna_baza = _ucitaj_lokalni_json()
+
+        if isinstance(pg_baza, dict) and (
+            pg_baza.get("nalozi")
+            or pg_baza.get("zahtevi_uplata")
+            or pg_baza.get("pacijenti_po_nalogu")
+        ):
+            baza["nalozi"] = pg_baza.get("nalozi", {})
+            baza["zahtevi_uplata"] = pg_baza.get("zahtevi_uplata", [])
+            if "pacijenti_po_nalogu" in pg_baza:
+                baza["pacijenti_po_nalogu"] = pg_baza.get("pacijenti_po_nalogu", {})
+            _upisi_lokalni_json(baza)
+        else:
+            baza = lokalna_baza
+            if db_url and (
+                baza.get("nalozi")
+                or baza.get("zahtevi_uplata")
+                or baza.get("pacijenti_po_nalogu")
+            ):
+                _sacuvaj_u_pg_bazu(db_url, baza)
+
+        for em, nal in baza.get("nalozi", {}).items():
             if "status_pristupa" not in nal:
                 nal["status_pristupa"] = "approved"
         st.session_state["pro_baza_memorija"] = baza
@@ -74,11 +204,10 @@ def ucitaj_bazu_naloga() -> Dict[str, Any]:
 
 def sacuvaj_bazu_naloga(baza: Dict[str, Any]) -> None:
     st.session_state["pro_baza_memorija"] = baza
-    try:
-        with open(LOKALNI_FAJL_NALOGA, "w", encoding="utf-8") as f:
-            json.dump(baza, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    _upisi_lokalni_json(baza)
+    db_url = _dohvati_database_url()
+    if db_url:
+        _sacuvaj_u_pg_bazu(db_url, baza)
 
 
 def kreiraj_nalog_ustanove(
