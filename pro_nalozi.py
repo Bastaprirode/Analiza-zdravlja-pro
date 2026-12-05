@@ -109,6 +109,77 @@ def _ucitaj_iz_pg_baze(db_url: str) -> Optional[Dict[str, Any]]:
             pass
 
 
+def _upisi_pregled_u_pg_tabelu(
+    db_url: str,
+    email_ustanove: str,
+    pacijent_id: str,
+    ime_pacijenta: str,
+    pol: str,
+    godine: int,
+    dijagnoza: str = "",
+    nalaz_misljenje: str = "",
+    terapija_lekovi: str = "",
+    napomena_lekara: str = "",
+    parametri: Optional[Dict[str, Any]] = None,
+    datum_pregleda: str = "",
+) -> bool:
+    conn = _otvori_pg_konekciju(db_url)
+    if conn is None:
+        return False
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pro_pregledi_pacijenata (
+                    id SERIAL PRIMARY KEY,
+                    email_ustanove TEXT NOT NULL,
+                    pacijent_id TEXT NOT NULL,
+                    ime_pacijenta TEXT NOT NULL,
+                    pol TEXT,
+                    godine INTEGER,
+                    dijagnoza TEXT,
+                    nalaz_misljenje TEXT,
+                    terapija_lekovi TEXT,
+                    napomena_lekara TEXT,
+                    parametri_json TEXT,
+                    datum_pregleda TEXT,
+                    kreirano TIMESTAMPTZ DEFAULT NOW()
+                );
+                """
+            )
+            cur.execute(
+                """
+                INSERT INTO pro_pregledi_pacijenata (
+                    email_ustanove, pacijent_id, ime_pacijenta, pol, godine,
+                    dijagnoza, nalaz_misljenje, terapija_lekovi, napomena_lekara,
+                    parametri_json, datum_pregleda
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                """,
+                (
+                    email_ustanove,
+                    pacijent_id,
+                    ime_pacijenta,
+                    pol,
+                    int(godine or 0),
+                    dijagnoza or "",
+                    nalaz_misljenje or "",
+                    terapija_lekovi or "",
+                    napomena_lekara or "",
+                    json.dumps(parametri or {}, ensure_ascii=False),
+                    datum_pregleda or _sada().strftime("%d.%m.%Y. %H:%M"),
+                ),
+            )
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _sacuvaj_u_pg_bazu(db_url: str, baza: Dict[str, Any]) -> bool:
     conn = _otvori_pg_konekciju(db_url)
     if conn is None:
@@ -744,8 +815,12 @@ def sacuvaj_posetu_i_analizu_pacijentu(
     tezina_kg: float = 0.0,
     simptomi: str = "",
     napomena_lekara: str = "",
+    dijagnoza: str = "",
+    nalaz_misljenje: str = "",
+    terapija_lekovi: str = "",
     parametri: Optional[Dict[str, float]] = None,
     rezultat_analize: Optional[Dict[str, Any]] = None,
+    tip_zapisa: str = "analiza_i_pregled",
 ) -> Tuple[bool, str]:
     email_c = (email or "").strip().lower()
     if not email_c:
@@ -771,6 +846,9 @@ def sacuvaj_posetu_i_analizu_pacijentu(
         "visina_cm": float(visina_cm or 0.0),
         "tezina_kg": float(tezina_kg or 0.0),
         "simptomi": (simptomi or "").strip(),
+        "poslednja_dijagnoza": (dijagnoza or "").strip(),
+        "poslednji_nalaz_misljenje": (nalaz_misljenje or "").strip(),
+        "poslednja_terapija_lekovi": (terapija_lekovi or "").strip(),
         "poslednja_napomena": (napomena_lekara or "").strip(),
         "prva_poseta": sada_str,
         "poslednja_poseta": sada_str,
@@ -787,13 +865,23 @@ def sacuvaj_posetu_i_analizu_pacijentu(
         postojece["tezina_kg"] = float(tezina_kg)
     if (simptomi or "").strip():
         postojece["simptomi"] = simptomi.strip()
+    if (dijagnoza or "").strip():
+        postojece["poslednja_dijagnoza"] = dijagnoza.strip()
+    if (nalaz_misljenje or "").strip():
+        postojece["poslednji_nalaz_misljenje"] = nalaz_misljenje.strip()
+    if (terapija_lekovi or "").strip():
+        postojece["poslednja_terapija_lekovi"] = terapija_lekovi.strip()
     if (napomena_lekara or "").strip():
         postojece["poslednja_napomena"] = napomena_lekara.strip()
     postojece["poslednja_poseta"] = sada_str
 
     poseta_zapis = {
         "datum": sada_str,
+        "tip_zapisa": tip_zapisa,
         "simptomi": (simptomi or "").strip(),
+        "dijagnoza": (dijagnoza or "").strip(),
+        "nalaz_misljenje": (nalaz_misljenje or "").strip(),
+        "terapija_lekovi": (terapija_lekovi or "").strip(),
         "napomena_lekara": (napomena_lekara or "").strip(),
         "visina_cm": float(visina_cm or postojece.get("visina_cm", 0.0)),
         "tezina_kg": float(tezina_kg or postojece.get("tezina_kg", 0.0)),
@@ -802,20 +890,44 @@ def sacuvaj_posetu_i_analizu_pacijentu(
     }
     postojece.setdefault("posete", []).insert(0, poseta_zapis)
 
-    analiza_zapis = {
-        "datum": sada_str,
-        "parametri": dict(parametri or {}),
-        "odstupanja_broj": len((rezultat_analize or {}).get("odstupanja", [])),
-        "datum_kontrole": (rezultat_analize or {}).get("datum_kontrole", "-"),
-        "sazetak": str((rezultat_analize or {}).get("ai_tumacenje", ""))[:600],
-        "simptomi": (simptomi or "").strip(),
-        "napomena_lekara": (napomena_lekara or "").strip(),
-    }
-    postojece.setdefault("analize", []).insert(0, analiza_zapis)
+    if parametri or rezultat_analize:
+        analiza_zapis = {
+            "datum": sada_str,
+            "parametri": dict(parametri or {}),
+            "odstupanja_broj": len((rezultat_analize or {}).get("odstupanja", [])),
+            "datum_kontrole": (rezultat_analize or {}).get("datum_kontrole", "-"),
+            "sazetak": str((rezultat_analize or {}).get("ai_tumacenje", ""))[:600],
+            "simptomi": (simptomi or "").strip(),
+            "dijagnoza": (dijagnoza or "").strip(),
+            "nalaz_misljenje": (nalaz_misljenje or "").strip(),
+            "terapija_lekovi": (terapija_lekovi or "").strip(),
+            "napomena_lekara": (napomena_lekara or "").strip(),
+        }
+        postojece.setdefault("analize", []).insert(0, analiza_zapis)
 
     pac_mapa[kljuc] = postojece
     sacuvaj_bazu_naloga(baza)
-    return True, f"Sačuvana poseta i analiza za pacijenta: {ime_c}"
+
+    db_url = _dohvati_database_url()
+    pg_ok = False
+    if db_url:
+        pg_ok = _upisi_pregled_u_pg_tabelu(
+            db_url=db_url,
+            email_ustanove=email_c,
+            pacijent_id=kljuc,
+            ime_pacijenta=ime_c,
+            pol=postojece["pol"],
+            godine=postojece["godine"],
+            dijagnoza=dijagnoza,
+            nalaz_misljenje=nalaz_misljenje,
+            terapija_lekovi=terapija_lekovi,
+            napomena_lekara=napomena_lekara,
+            parametri=parametri,
+            datum_pregleda=sada_str,
+        )
+
+    odrediste = "lokalni JSON i eksternu PostgreSQL bazu" if pg_ok else "lokalni JSON fajl"
+    return True, f"Karton pacijenta '{ime_c}' je uspešno sačuvan u {odrediste}."
 
 
 def pretrazi_pacijente_naloga(email: str, upit: str = "") -> List[Dict[str, Any]]:
@@ -830,7 +942,12 @@ def pretrazi_pacijente_naloga(email: str, upit: str = "") -> List[Dict[str, Any]
         if not isinstance(p, dict):
             continue
         if upit_c:
-            hay = f"{p.get('ime', '')} {p.get('pol', '')} {p.get('godine', '')} {p.get('simptomi', '')} {p.get('poslednja_napomena', '')}".lower()
+            hay = (
+                f"{p.get('ime', '')} {p.get('pol', '')} {p.get('godine', '')} "
+                f"{p.get('simptomi', '')} {p.get('poslednja_dijagnoza', '')} "
+                f"{p.get('poslednji_nalaz_misljenje', '')} {p.get('poslednja_terapija_lekovi', '')} "
+                f"{p.get('poslednja_napomena', '')}"
+            ).lower()
             if upit_c not in hay:
                 continue
         rezultati.append(p)

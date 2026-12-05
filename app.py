@@ -321,6 +321,9 @@ def _generisi_pravi_pdf_sa_tabelom(
     tezina_kg=None,
     podaci_ustanove: dict = None,
     napomena_lekara: str = "",
+    dijagnoza: str = "",
+    nalaz_misljenje: str = "",
+    terapija_lekovi: str = "",
     opcije_izvestaja: dict = None,
 ) -> bytes:
     import io
@@ -518,19 +521,27 @@ def _generisi_pravi_pdf_sa_tabelom(
     story.append(pac_tbl)
     story.append(Spacer(1, 8))
 
-    # 3. NAPOMENA LEKARA / LABORANTA (ako postoji, ide visoko da je pacijent i lekar odmah vide)
+    # 3. KLINIČKI IZVEŠTAJ ORDINACIJE / LABORATORIJE (Dijagnoza, Nalaz i mišljenje, Terapija i lekovi, Napomena)
+    klinicki_blokovi = []
+    if (dijagnoza or "").strip():
+        dg_html = "<br/>".join(T(lin) for lin in str(dijagnoza).strip().splitlines() if lin.strip())
+        klinicki_blokovi.append([Paragraph(f"<b>Dijagnoza (MKB / opis):</b> {dg_html}", st_body)])
+    if (nalaz_misljenje or "").strip():
+        nm_html = "<br/>".join(T(lin) for lin in str(nalaz_misljenje).strip().splitlines() if lin.strip())
+        klinicki_blokovi.append([Paragraph(f"<b>Nalaz i mišljenje lekara / specijaliste:</b><br/>{nm_html}", st_body)])
+    if (terapija_lekovi or "").strip():
+        th_html = "<br/>".join(T(lin) for lin in str(terapija_lekovi).strip().splitlines() if lin.strip())
+        klinicki_blokovi.append([Paragraph(f"<b>Data terapija i lekovi:</b><br/>{th_html}", st_body)])
     if (napomena_lekara or "").strip():
         nap_html = "<br/>".join(T(lin) for lin in str(napomena_lekara).strip().splitlines() if lin.strip())
-        nap_tbl = Table(
-            [
-                [Paragraph(T("🩺 Napomena lekara / laboranta:"), st_body_bold)],
-                [Paragraph(nap_html, st_body)],
-            ],
-            colWidths=[avail_w],
-        )
+        klinicki_blokovi.append([Paragraph(f"<b>Dodatna napomena lekara / laboranta:</b><br/>{nap_html}", st_body)])
+
+    if klinicki_blokovi:
+        nap_tbl = Table(klinicki_blokovi, colWidths=[avail_w])
         nap_tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFFDE7")),
             ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#FBC02D")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#FFF59D")),
             ("LEFTPADDING", (0, 0), (-1, -1), 9),
             ("RIGHTPADDING", (0, 0), (-1, -1), 9),
             ("TOPPADDING", (0, 0), (-1, -1), 5),
@@ -809,15 +820,60 @@ with st.sidebar:
             key="pro_logo_upload",
         )
 
-    if "ucitana_napomena_pacijenta" not in st.session_state:
-        st.session_state["ucitana_napomena_pacijenta"] = ""
-    napomena_lekara = st.text_area(
-        "🩺 Napomena lekara / laboranta (štampa se u PDF-u):",
-        value=st.session_state.get("ucitana_napomena_pacijenta", ""),
-        placeholder="Unesite stručnu napomenu, komentar uz nalaz ili preporuku za pacijenta...",
-        height=110,
-        key="pro_napomena_lekara",
-    )
+    for k_kl in ("ucitana_dijagnoza_pacijenta", "ucitani_nalaz_misljenje_pacijenta", "ucitana_terapija_pacijenta", "ucitana_napomena_pacijenta"):
+        if k_kl not in st.session_state:
+            st.session_state[k_kl] = ""
+
+    with st.expander("🩺 Lekarski izveštaj: Dijagnoza, Nalaz i Terapija", expanded=True):
+        dijagnoza_lekara = st.text_input(
+            "Dijagnoza (MKB-10 šifra i naziv):",
+            value=st.session_state.get("ucitana_dijagnoza_pacijenta", ""),
+            placeholder="Npr. E11 - Diabetes mellitus tip 2 / D50 - Sideropenijska anemija",
+            key="pro_dijagnoza_lekara",
+        )
+        nalaz_misljenje_lekara = st.text_area(
+            "Nalaz i mišljenje lekara / specijaliste:",
+            value=st.session_state.get("ucitani_nalaz_misljenje_pacijenta", ""),
+            placeholder="Objektivni nalaz, kliničko mišljenje, preporučene dodatne pretrage...",
+            height=95,
+            key="pro_nalaz_misljenje_lekara",
+        )
+        terapija_lekovi_lekara = st.text_area(
+            "Spisak date terapije i lekova (doziranje):",
+            value=st.session_state.get("ucitana_terapija_pacijenta", ""),
+            placeholder="Npr. 1. Gluformin 1000 mg 2x1 uz obrok\n2. Heferol 350 mg 1x1 ujutru pre jela...",
+            height=95,
+            key="pro_terapija_lekovi_lekara",
+        )
+        napomena_lekara = st.text_area(
+            "Dodatna napomena lekara / laboranta:",
+            value=st.session_state.get("ucitana_napomena_pacijenta", ""),
+            placeholder="Kontrola za 4 nedelje, režim ishrane, upozorenja...",
+            height=75,
+            key="pro_napomena_lekara",
+        )
+        if akt_email_za_profil:
+            if st.button("💾 Sačuvaj dijagnozu, nalaz i terapiju u karton", use_container_width=True, key="btn_sacuvaj_lekarski_karton"):
+                ok_lk, msg_lk = sacuvaj_posetu_i_analizu_pacijentu(
+                    email=akt_email_za_profil,
+                    ime_pacijenta=st.session_state.get("pac_ime_input", ""),
+                    pol=st.session_state.get("pac_pol_radio", "Muškarac"),
+                    godine=int(st.session_state.get("pac_godine_input", 45) or 45),
+                    visina_cm=float(st.session_state.get("pac_visina_input", 0.0) or 0.0),
+                    tezina_kg=float(st.session_state.get("pac_tezina_input", 0.0) or 0.0),
+                    simptomi=st.session_state.get("pac_simptomi_input", ""),
+                    napomena_lekara=napomena_lekara,
+                    dijagnoza=dijagnoza_lekara,
+                    nalaz_misljenje=nalaz_misljenje_lekara,
+                    terapija_lekovi=terapija_lekovi_lekara,
+                    parametri=st.session_state.get("ocr_vrednosti") or None,
+                    rezultat_analize=None,
+                    tip_zapisa="lekarski_pregled",
+                )
+                if ok_lk:
+                    st.success(msg_lk)
+                else:
+                    st.error(msg_lk)
 
     if akt_email_za_profil and st.session_state.get("sacuvani_logo_bytes"):
         st.image(st.session_state["sacuvani_logo_bytes"], caption="Sačuvani logo ustanove", width=150)
@@ -861,8 +917,14 @@ with st.sidebar:
                         st.session_state["pac_visina_input"] = float(p_sel.get("visina_cm", 0.0) or 0.0)
                         st.session_state["pac_tezina_input"] = float(p_sel.get("tezina_kg", 0.0) or 0.0)
                         st.session_state["pac_simptomi_input"] = str(p_sel.get("simptomi", ""))
-                        if str(p_sel.get("poslednja_napomena", "")).strip():
-                            st.session_state["ucitana_napomena_pacijenta"] = str(p_sel.get("poslednja_napomena", ""))
+                        st.session_state["ucitana_dijagnoza_pacijenta"] = str(p_sel.get("poslednja_dijagnoza", ""))
+                        st.session_state["ucitani_nalaz_misljenje_pacijenta"] = str(p_sel.get("poslednji_nalaz_misljenje", ""))
+                        st.session_state["ucitana_terapija_pacijenta"] = str(p_sel.get("poslednja_terapija_lekovi", ""))
+                        st.session_state["ucitana_napomena_pacijenta"] = str(p_sel.get("poslednja_napomena", ""))
+                        st.session_state["pro_dijagnoza_lekara"] = str(p_sel.get("poslednja_dijagnoza", ""))
+                        st.session_state["pro_nalaz_misljenje_lekara"] = str(p_sel.get("poslednji_nalaz_misljenje", ""))
+                        st.session_state["pro_terapija_lekovi_lekara"] = str(p_sel.get("poslednja_terapija_lekovi", ""))
+                        st.session_state["pro_napomena_lekara"] = str(p_sel.get("poslednja_napomena", ""))
                         poslednja_an = (p_sel.get("analize") or [{}])[0]
                         if isinstance(poslednja_an, dict) and poslednja_an.get("parametri"):
                             st.session_state["ocr_vrednosti"] = dict(poslednja_an["parametri"])
@@ -879,10 +941,19 @@ with st.sidebar:
                 if aktivni_pac_obj:
                     st.markdown(f"**📋 Posete ({len(aktivni_pac_obj.get('posete', []))}) i prethodne analize ({len(aktivni_pac_obj.get('analize', []))})**")
                     for idx_pos, pos_item in enumerate(aktivni_pac_obj.get("posete", [])[:5], start=1):
-                        st.caption(
-                            f"• Poseta #{idx_pos} ({pos_item.get('datum')}): parametara {pos_item.get('broj_parametara', 0)}, "
-                            f"odstupanja {pos_item.get('odstupanja_broj', 0)}"
-                        )
+                        with st.expander(f"🩺 Poseta #{idx_pos} — {pos_item.get('datum')}", expanded=(idx_pos == 1)):
+                            if pos_item.get("dijagnoza"):
+                                st.markdown(f"**Dijagnoza:** {pos_item.get('dijagnoza')}")
+                            if pos_item.get("nalaz_misljenje"):
+                                st.markdown(f"**Nalaz i mišljenje:** {pos_item.get('nalaz_misljenje')}")
+                            if pos_item.get("terapija_lekovi"):
+                                st.markdown(f"**Terapija i lekovi:** {pos_item.get('terapija_lekovi')}")
+                            if pos_item.get("napomena_lekara"):
+                                st.caption(f"Napomena: {pos_item.get('napomena_lekara')}")
+                            st.caption(
+                                f"Parametara: {pos_item.get('broj_parametara', 0)} | "
+                                f"Odstupanja: {pos_item.get('odstupanja_broj', 0)}"
+                            )
                     for idx_an, an_item in enumerate(aktivni_pac_obj.get("analize", [])[:5], start=1):
                         with st.expander(f"🧪 Analiza #{idx_an} — {an_item.get('datum')} (odstupanja: {an_item.get('odstupanja_broj', 0)})", expanded=False):
                             st.caption(f"Kontrola: {an_item.get('datum_kontrole', '-')}")
@@ -1157,8 +1228,12 @@ with rezim_tabs[0]:
                         tezina_kg=float(tezina_kg),
                         simptomi=simptomi,
                         napomena_lekara=napomena_lekara,
+                        dijagnoza=dijagnoza_lekara,
+                        nalaz_misljenje=nalaz_misljenje_lekara,
+                        terapija_lekovi=terapija_lekovi_lekara,
                         parametri=uneseni_parametri,
                         rezultat_analize=rezultat_novi,
+                        tip_zapisa="analiza_i_pregled",
                     )
                 st.session_state["poslednji_rezultat_analize"] = {
                     "rezultat": rezultat_novi,
@@ -1395,6 +1470,9 @@ with rezim_tabs[0]:
             tezina_kg=float(tezina_kg) if tezina_kg else None,
             podaci_ustanove=podaci_ustanove_pdf,
             napomena_lekara=napomena_lekara,
+            dijagnoza=dijagnoza_lekara,
+            nalaz_misljenje=nalaz_misljenje_lekara,
+            terapija_lekovi=terapija_lekovi_lekara,
             opcije_izvestaja=opcije_pdf_izbor,
         )
         opt_sig = "".join("1" if v else "0" for v in opcije_pdf_izbor.values())
@@ -1765,7 +1843,41 @@ with rezim_tabs[4]:
                         st.rerun()
 
 
-        with st.expander("💾 Rezervna kopija baze naloga i uplata (JSON izvoz / uvoz)", expanded=False):
+        st.markdown("#### 🩺 Pregled sačuvanih dijagnoza, nalaza i terapija pacijenata (JSON / eksterni SQL)")
+        svi_zapisi_pac = []
+        pac_po_nalogu = baza.get("pacijenti_po_nalogu", {}) or {}
+        for em_u, pac_dict in pac_po_nalogu.items():
+            if not isinstance(pac_dict, dict):
+                continue
+            naz_u = baza.get("nalozi", {}).get(em_u, {}).get("naziv_ustanove", em_u)
+            for pid, p_obj in pac_dict.items():
+                if not isinstance(p_obj, dict):
+                    continue
+                for pos in p_obj.get("posete", []):
+                    svi_zapisi_pac.append({
+                        "Datum": pos.get("datum", ""),
+                        "Ustanova": naz_u,
+                        "Pacijent": p_obj.get("ime", ""),
+                        "Pol / God.": f"{p_obj.get('pol', '')}, {p_obj.get('godine', '')}",
+                        "Dijagnoza": pos.get("dijagnoza", ""),
+                        "Nalaz i mišljenje": pos.get("nalaz_misljenje", ""),
+                        "Terapija i lekovi": pos.get("terapija_lekovi", ""),
+                        "Napomena": pos.get("napomena_lekara", ""),
+                    })
+        if svi_zapisi_pac:
+            df_pac_zapisi = pd.DataFrame(svi_zapisi_pac)
+            st.dataframe(df_pac_zapisi, use_container_width=True, hide_index=True)
+            st.download_button(
+                label="⬇️ Preuzmi CSV izvoz svih dijagnoza i terapija",
+                data=df_pac_zapisi.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"kartoni_pacijenata_terapije_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                mime="text/csv",
+                key="btn_export_pacijenti_csv",
+            )
+        else:
+            st.info("Još nema sačuvanih lekarskih pregleda, dijagnoza i terapija u kartonima pacijenata.")
+
+        with st.expander("💾 Rezervna kopija baze naloga, pacijenata i uplata (JSON izvoz / uvoz)", expanded=False):
             st.caption(
                 "Na Streamlit Cloud-u lokalni JSON fajl može biti resetovan pri ponovnom pokretanju aplikacije. "
                 "Preuzmite JSON kopiju baze i po potrebi je ponovo uvezite jednim klikom."
