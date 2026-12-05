@@ -728,38 +728,181 @@ def prikazi_pro_nalog_i_pakete_ui() -> Dict[str, Any]:
     return {}
 
 
-def eksportuj_bazu_json() -> str:
+def eksportuj_bazu_json(email_naloga: Optional[str] = None) -> str:
     baza = ucitaj_bazu_naloga()
-    return json.dumps(baza, ensure_ascii=False, indent=2)
+    email_c = (email_naloga or "").strip().lower()
+    if email_c:
+        nalog_obj = baza.get("nalozi", {}).get(email_c)
+        pac_dict = baza.get("pacijenti_po_nalogu", {}).get(email_c, {})
+        zaht_lista = [
+            z for z in baza.get("zahtevi_uplata", [])
+            if str(z.get("email", "")).strip().lower() == email_c
+        ]
+        paket_naloga = {
+            "tip_izvoza": "nalog_ustanove_i_pacijenti",
+            "verzija": "2.0",
+            "izvezeno_u": datetime.now().isoformat(timespec="seconds"),
+            "email": email_c,
+            "nalozi": {email_c: nalog_obj} if nalog_obj else {},
+            "pacijenti_po_nalogu": {email_c: pac_dict},
+            "zahtevi_uplata": zaht_lista,
+        }
+        return json.dumps(paket_naloga, ensure_ascii=False, indent=2)
+
+    paket_puni = {
+        "tip_izvoza": "kompletna_baza_pro",
+        "verzija": "2.0",
+        "izvezeno_u": datetime.now().isoformat(timespec="seconds"),
+        "nalozi": baza.get("nalozi", {}),
+        "pacijenti_po_nalogu": baza.get("pacijenti_po_nalogu", {}),
+        "zahtevi_uplata": baza.get("zahtevi_uplata", []),
+    }
+    return json.dumps(paket_puni, ensure_ascii=False, indent=2)
 
 
-def importuj_bazu_json(sadrzaj_json: str, zameni_postojece: bool = False) -> Tuple[bool, str]:
+def _spoji_pacijente_dict(ciljni: Dict[str, Any], dolazni: Dict[str, Any]) -> int:
+    br_pac = 0
+    for pid, p_novi in (dolazni or {}).items():
+        if not isinstance(p_novi, dict):
+            continue
+        br_pac += 1
+        if pid not in ciljni or not isinstance(ciljni[pid], dict):
+            ciljni[pid] = p_novi
+            continue
+        post = ciljni[pid]
+        for polje in (
+            "ime", "pol", "godine", "visina_cm", "tezina_kg", "simptomi",
+            "poslednja_poseta", "poslednja_napomena", "poslednja_dijagnoza",
+            "poslednji_nalaz_misljenje", "poslednja_terapija_lekovi",
+        ):
+            if p_novi.get(polje) not in (None, "", 0, 0.0):
+                post[polje] = p_novi[polje]
+
+        # Spoji posete bez duplikata po ID-u
+        post.setdefault("posete", [])
+        id_pos = {x.get("id") for x in post["posete"] if isinstance(x, dict) and x.get("id")}
+        for pos_x in (p_novi.get("posete") or []):
+            if not isinstance(pos_x, dict):
+                continue
+            if not pos_x.get("id") or pos_x.get("id") not in id_pos:
+                post["posete"].append(pos_x)
+                if pos_x.get("id"):
+                    id_pos.add(pos_x.get("id"))
+        post["posete"].sort(key=lambda x: x.get("datum", ""), reverse=True)
+
+        # Spoji analize bez duplikata po ID-u
+        post.setdefault("analize", [])
+        id_an = {x.get("id") for x in post["analize"] if isinstance(x, dict) and x.get("id")}
+        for an_x in (p_novi.get("analize") or []):
+            if not isinstance(an_x, dict):
+                continue
+            if not an_x.get("id") or an_x.get("id") not in id_an:
+                post["analize"].append(an_x)
+                if an_x.get("id"):
+                    id_an.add(an_x.get("id"))
+        post["analize"].sort(key=lambda x: x.get("datum", ""), reverse=True)
+    return br_pac
+
+
+def importuj_bazu_json(
+    sadrzaj_json: str,
+    zameni_postojece: bool = False,
+    ciljni_email: Optional[str] = None,
+) -> Tuple[bool, str]:
     try:
         podaci = json.loads(sadrzaj_json)
     except Exception as e:
         return False, f"Neispravan JSON format: {e}"
-    if not isinstance(podaci, dict) or "nalozi" not in podaci:
-        return False, "JSON fajl nema očekivanu strukturu baze naloga ('nalozi')."
+    if not isinstance(podaci, dict):
+        return False, "JSON fajl nema ispravnu strukturu objekta."
 
     baza = ucitaj_bazu_naloga()
+    baza.setdefault("nalozi", {})
+    baza.setdefault("pacijenti_po_nalogu", {})
+    baza.setdefault("zahtevi_uplata", [])
+
+    cilj_c = (ciljni_email or "").strip().lower()
     uvoz_nalozi = podaci.get("nalozi", {})
+    uvoz_pacijenti = podaci.get("pacijenti_po_nalogu", {})
     uvoz_zahtevi = podaci.get("zahtevi_uplata", [])
+
+    # Podrška i ako neko uveze čist rečnik pacijenata za svoj nalog
+    if not uvoz_nalozi and not uvoz_pacijenti and cilj_c:
+        if isinstance(podaci.get("pacijenti"), dict):
+            uvoz_pacijenti = {cilj_c: podaci["pacijenti"]}
+        elif isinstance(podaci.get("nalog"), dict):
+            em_k = str(podaci["nalog"].get("email") or cilj_c).strip().lower()
+            uvoz_nalozi = {em_k: podaci["nalog"]}
+
+    if cilj_c:
+        # Uvoz/oporavak isključivo za ulogovanog lekara / laboratoriju na sopstveni nalog
+        nal_iz_fajla = None
+        if isinstance(uvoz_nalozi, dict) and uvoz_nalozi:
+            nal_iz_fajla = uvoz_nalozi.get(cilj_c) or next(iter(uvoz_nalozi.values()))
+
+        if isinstance(nal_iz_fajla, dict):
+            postojeci_nal = baza["nalozi"].get(cilj_c, {})
+            spojeni_nal = dict(postojeci_nal)
+            for k_f, v_f in nal_iz_fajla.items():
+                if k_f not in ("email", "lozinka_hash", "krediti", "pretplata_do", "status_pristupa") or zameni_postojece:
+                    spojeni_nal[k_f] = v_f
+            spojeni_nal["email"] = cilj_c
+            if zameni_postojece and nal_iz_fajla.get("lozinka_hash"):
+                spojeni_nal["lozinka_hash"] = nal_iz_fajla["lozinka_hash"]
+            if zameni_postojece and "krediti" in nal_iz_fajla:
+                spojeni_nal["krediti"] = nal_iz_fajla["krediti"]
+            if zameni_postojece and "pretplata_do" in nal_iz_fajla:
+                spojeni_nal["pretplata_do"] = nal_iz_fajla["pretplata_do"]
+            if zameni_postojece and "status_pristupa" in nal_iz_fajla:
+                spojeni_nal["status_pristupa"] = nal_iz_fajla["status_pristupa"]
+            baza["nalozi"][cilj_c] = spojeni_nal
+
+        pac_iz_fajla = {}
+        if isinstance(uvoz_pacijenti, dict):
+            if cilj_c in uvoz_pacijenti and isinstance(uvoz_pacijenti[cilj_c], dict):
+                pac_iz_fajla = uvoz_pacijenti[cilj_c]
+            else:
+                for _, p_map in uvoz_pacijenti.items():
+                    if isinstance(p_map, dict):
+                        pac_iz_fajla.update(p_map)
+
+        baza["pacijenti_po_nalogu"].setdefault(cilj_c, {})
+        if zameni_postojece:
+            baza["pacijenti_po_nalogu"][cilj_c] = pac_iz_fajla
+            br_p = len(pac_iz_fajla)
+        else:
+            br_p = _spoji_pacijente_dict(baza["pacijenti_po_nalogu"][cilj_c], pac_iz_fajla)
+
+        sacuvaj_bazu_naloga(baza)
+        return True, f"Uspešno učitana baza za nalog {cilj_c}: obrađeno {br_p} pacijenata i pripadajući podaci ustanove."
+
+    if "nalozi" not in podaci and "pacijenti_po_nalogu" not in podaci:
+        return False, "JSON fajl nema očekivanu strukturu baze ('nalozi' ili 'pacijenti_po_nalogu')."
     if not isinstance(uvoz_nalozi, dict) or not isinstance(uvoz_zahtevi, list):
         return False, "Podaci u JSON fajlu nisu ispravnog tipa."
 
     if zameni_postojece:
         baza["nalozi"] = uvoz_nalozi
+        baza["pacijenti_po_nalogu"] = uvoz_pacijenti if isinstance(uvoz_pacijenti, dict) else {}
         baza["zahtevi_uplata"] = uvoz_zahtevi
     else:
         for em, nal in uvoz_nalozi.items():
             baza["nalozi"][em] = nal
+        if isinstance(uvoz_pacijenti, dict):
+            for em_p, p_map in uvoz_pacijenti.items():
+                baza["pacijenti_po_nalogu"].setdefault(em_p, {})
+                if isinstance(p_map, dict):
+                    _spoji_pacijente_dict(baza["pacijenti_po_nalogu"][em_p], p_map)
         postojece_id = {z.get("id") for z in baza.get("zahtevi_uplata", []) if z.get("id")}
         for z in uvoz_zahtevi:
             if not z.get("id") or z.get("id") not in postojece_id:
                 baza["zahtevi_uplata"].append(z)
 
     sacuvaj_bazu_naloga(baza)
-    return True, f"Uspešno uvezeno {len(uvoz_nalozi)} naloga i {len(uvoz_zahtevi)} zahteva za uplate."
+    uk_pac_uvezeno = sum(
+        len(v) for v in (uvoz_pacijenti or {}).values() if isinstance(v, dict)
+    ) if isinstance(uvoz_pacijenti, dict) else 0
+    return True, f"Uspešno uvezeno {len(uvoz_nalozi)} naloga, {uk_pac_uvezeno} pacijenata i {len(uvoz_zahtevi)} zahteva za uplate."
 
 
 def _normalizuj_kljuc_pacijenta(ime: str, pol: str = "", godine: int = 0) -> str:

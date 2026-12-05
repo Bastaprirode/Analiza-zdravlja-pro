@@ -1030,6 +1030,52 @@ with st.sidebar:
         "i ne predstavljaju zvaničnu medicinsku dijagnozu niti zamenu za pregled lekara."
     )
 
+    if akt_email_za_profil:
+        st.divider()
+        with st.expander("💾 Rezervna kopija i oporavak moje baze (JSON)", expanded=False):
+            st.caption(
+                "Izvezite sve podatke vaše ustanove (naziv, kontakt, logo, napomene) i kartone svih vaših pacijenata "
+                "(dijagnoze, nalazi, terapije i analize). U slučaju problema ili resetovanja sesije, učitajte JSON fajl ovde."
+            )
+            json_izvoz_naloga = eksportuj_bazu_json(email_naloga=akt_email_za_profil)
+            bezbedni_em = akt_email_za_profil.replace("@", "_").replace(".", "_")
+            st.download_button(
+                label="⬇️ Izvezi moju bazu i pacijente (JSON)",
+                data=json_izvoz_naloga,
+                file_name=f"baza_{bezbedni_em}_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
+                mime="application/json",
+                use_container_width=True,
+                key="btn_sb_export_moj_json",
+            )
+            up_moj_json = st.file_uploader(
+                "Učitaj / oporavi bazu iz JSON fajla:",
+                type=["json"],
+                key="sb_upload_moj_json",
+            )
+            zameni_moj_json = st.checkbox(
+                "Potpuno zameni trenutne podatke ovog naloga",
+                value=False,
+                key="sb_chk_zameni_moj_json",
+            )
+            if up_moj_json is not None and st.button(
+                "⬆️ Učitaj i oporavi bazu",
+                type="primary",
+                use_container_width=True,
+                key="btn_sb_import_moj_json",
+            ):
+                ok_imp, msg_imp = importuj_bazu_json(
+                    up_moj_json.getvalue().decode("utf-8"),
+                    zameni_postojece=zameni_moj_json,
+                    ciljni_email=akt_email_za_profil,
+                )
+                if ok_imp:
+                    st.session_state["ucitani_nalog_email"] = ""
+                    st.session_state["izabrani_pacijent_id"] = ""
+                    st.success(msg_imp)
+                    st.rerun()
+                else:
+                    st.error(msg_imp)
+
 rezim_tabs = st.tabs([
     "🧪 1. Analiza laboratorijskog nalaza (LIS)",
     "📈 2. Uporedi stari i novi nalaz",
