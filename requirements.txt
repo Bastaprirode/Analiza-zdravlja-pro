@@ -6,4 +6,5 @@ pymupdf
 Pillow
 pytesseract
 reportlab
+qrcode[pil]
 psycopg[binary]
