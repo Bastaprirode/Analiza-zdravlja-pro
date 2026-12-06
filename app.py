@@ -907,17 +907,38 @@ def _generisi_korisnicko_uputstvo_pdf() -> bytes:
         pagesize=A4,
         leftMargin=16 * mm,
         rightMargin=16 * mm,
-        topMargin=16 * mm,
-        bottomMargin=16 * mm,
-        title="Uputstvo za koriscenje - Analiza zdravlja pro",
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        title="Korisnicko uputstvo - ANALIZA ZDRAVLJA PRO",
     )
+
+    def _draw_footer(canvas_obj, doc_obj):
+        canvas_obj.saveState()
+        canvas_obj.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas_obj.setLineWidth(0.5)
+        canvas_obj.line(16 * mm, 13 * mm, A4[0] - 16 * mm, 13 * mm)
+        canvas_obj.setFont(font_name, 8)
+        canvas_obj.setFillColor(colors.HexColor("#64748B"))
+        canvas_obj.drawString(16 * mm, 9.5 * mm, "ANALIZA ZDRAVLJA PRO — Korisničko uputstvo")
+        canvas_obj.drawRightString(A4[0] - 16 * mm, 9.5 * mm, f"Strana {canvas_obj.getPageNumber()}")
+        canvas_obj.restoreState()
+
     styles = getSampleStyleSheet()
+    st_kicker = ParagraphStyle(
+        "DocKicker",
+        parent=styles["Normal"],
+        fontName=font_bold,
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.HexColor("#2E7D32"),
+        spaceAfter=2,
+    )
     st_title = ParagraphStyle(
         "DocTitle",
         parent=styles["Title"],
         fontName=font_bold,
-        fontSize=17,
-        leading=22,
+        fontSize=19,
+        leading=23,
         textColor=colors.HexColor("#1B5E20"),
         spaceAfter=4,
     )
@@ -925,93 +946,308 @@ def _generisi_korisnicko_uputstvo_pdf() -> bytes:
         "DocSub",
         parent=styles["Normal"],
         fontName=font_name,
-        fontSize=9.5,
-        leading=13,
-        textColor=colors.HexColor("#37474F"),
+        fontSize=10,
+        leading=14,
+        textColor=colors.HexColor("#475569"),
         spaceAfter=10,
     )
     st_h2 = ParagraphStyle(
         "DocH2",
         parent=styles["Heading2"],
         fontName=font_bold,
-        fontSize=12.5,
-        leading=16,
+        fontSize=13,
+        leading=17,
         textColor=colors.HexColor("#1B5E20"),
-        spaceBefore=10,
+        spaceBefore=11,
         spaceAfter=4,
+    )
+    st_h3 = ParagraphStyle(
+        "DocH3",
+        parent=styles["Heading3"],
+        fontName=font_bold,
+        fontSize=10.8,
+        leading=14.5,
+        textColor=colors.HexColor("#0F172A"),
+        spaceBefore=7,
+        spaceAfter=3,
     )
     st_body = ParagraphStyle(
         "DocBody",
         parent=styles["Normal"],
         fontName=font_name,
-        fontSize=9.5,
-        leading=13.5,
+        fontSize=9.4,
+        leading=13.6,
         textColor=colors.HexColor("#1E293B"),
         spaceAfter=4,
+    )
+    st_bullet = ParagraphStyle(
+        "DocBullet",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=9.3,
+        leading=13.4,
+        leftIndent=10,
+        textColor=colors.HexColor("#1E293B"),
+        spaceAfter=3.5,
     )
     st_note = ParagraphStyle(
         "DocNote",
         parent=styles["Normal"],
         fontName=font_name,
-        fontSize=8.8,
-        leading=12.5,
-        textColor=colors.HexColor("#5D4037"),
+        fontSize=9,
+        leading=13,
+        textColor=colors.HexColor("#4E342E"),
         backColor=colors.HexColor("#FFF8E1"),
-        borderPadding=6,
+        borderColor=colors.HexColor("#F59E0B"),
+        borderWidth=0.6,
+        borderPadding=7,
         spaceBefore=4,
         spaceAfter=8,
     )
 
     story = [
-        Paragraph("ANALIZA ZDRAVLJA PRO — Korisničko uputstvo", st_title),
-        Paragraph("Vodič za laboratorije, poliklinike, lekarske ordinacije i stručne saradnike", st_sub),
+        Paragraph("KORISNIČKA DOKUMENTACIJA", st_kicker),
+        Paragraph("ANALIZA ZDRAVLJA PRO", st_title),
         Paragraph(
-            "Napomena: Rezultati, tumačenja, jelovnici i predlozi vežbi imaju informativno-edukativni karakter "
-            "i ne zamenjuju zvaničnu medicinsku dijagnozu niti odluku ordinirajućeg lekara.",
+            "Kompletno uputstvo za rad u aplikaciji za laboratorije, poliklinike, ordinacije i stručne saradnike",
+            st_sub,
+        ),
+        Paragraph("1. Pregled aplikacije i namena", st_h2),
+        Paragraph(
+            "<b>ANALIZA ZDRAVLJA PRO</b> je stručna veb-aplikacija namenjena laboratorijama, poliklinikama, "
+            "lekarskim ordinacijama i stručnim saradnicima za brzu obradu laboratorijskih nalaza prema "
+            "<b>LIS referentnim vrednostima</b>, vođenje kartona pacijenata, izradu brendiranih PDF izveštaja "
+            "i pružanje personalizovanih preporuka za ishranu, suplementaciju i rehabilitacione vežbe.",
+            st_body,
+        ),
+        Paragraph(
+            "<b>Važna napomena:</b> Svi prikazani rezultati, stručna tumačenja, jelovnici i programi vežbi imaju "
+            "isključivo edukativno-informativni karakter i ne zamenjuju zvaničnu lekarsku dijagnozu niti kliničku odluku lekara.",
             st_note,
         ),
-        Paragraph("1. Nalog ustanove, paketi i IPS QR plaćanje", st_h2),
+        Paragraph("2. Registracija, prijava i aktivacija paketa", st_h2),
         Paragraph(
-            "Na vrhu aplikacije prijavljujete se na nalog ustanove ili kreirate novi nalog. "
-            "Dostupni su paketi: Pojedinačna analiza (500 RSD — 1 kredit), Mesečni pristup (2.800 RSD — 30 dana) "
-            "i Godišnji pristup (24.000 RSD — 365 dana). Uplata se vrši skeniranjem IPS QR koda ili ručno, "
-            "uz evidentiranje zahteva za aktivaciju.",
+            "Na samom vrhu početne stranice nalazi se panel <b>„Nalog ustanove i paketi pristupa“</b>, "
+            "podeljen u dve funkcionalne celine:",
             st_body,
         ),
-        Paragraph("2. Bočni meni (Sidebar) i karton pacijenta", st_h2),
+        Paragraph("A. Nalog ustanove (leva strana panela)", st_h3),
         Paragraph(
-            "U bočnom meniju podešavate naziv, adresu, telefon i logo ustanove za PDF, unosite dijagnozu (MKB-10), "
-            "nalaz/mišljenje i terapiju lekara, pretražujete bazu pacijenata i istoriju poseta/analiza, "
-            "unesite podatke o pacijentu (pol, godine, visina, težina, tegobe/lekovi) i radite JSON izvoz/uvoz baze.",
-            st_body,
+            "1. <b>Kreiranje novog naloga:</b> U odeljku „Kreiraj nalog ustanove“ unesite naziv laboratorije ili "
+            "ordinacije, e-mail adresu, lozinku (najmanje 6 karaktera), adresu i kontakt telefon, a zatim kliknite na "
+            "<b>Kreiraj nalog</b>. Nakon registracije, status naloga je <i>Na čekanju odobrenja</i> dok ga administrator sistema ne aktivira.",
+            st_bullet,
         ),
-        Paragraph("3. Glavni režimi rada aplikacije", st_h2),
+        Paragraph(
+            "2. <b>Prijava na postojeći nalog:</b> U odeljku „Prijava na nalog“ unesite registrovanu e-mail adresu i lozinku.",
+            st_bullet,
+        ),
+        Paragraph(
+            "3. <b>Izmena podataka ustanove:</b> Nakon uspešne prijave, u padajućem meniju „Izmeni podatke ustanove za PDF“ "
+            "možete u svakom trenutku ažurirati naziv, adresu i telefon koji se automatski štampaju u zaglavlju PDF izveštaja.",
+            st_bullet,
+        ),
+        Paragraph("B. Paketi pristupa i IPS QR plaćanje (desna strana panela)", st_h3),
+        Paragraph("Korisnicima su na raspolaganju tri modela pristupa aplikaciji:", st_body),
     ]
 
-    rows = [
-        ["Kartica / Režim", "Glavne mogućnosti"],
-        ["1. Analiza nalaza (LIS)", "OCR učitavanje PDF/slika, unos po LIS sekcijama, provera odstupanja, indeksi, tumačenja, jelovnik/bilje/suplementi, prilagođeni PDF i grafikon trenda."],
-        ["2. Uporedi dva nalaza", "Poređenje starijeg i novijeg nalaza radi praćenja promena i procenta poboljšanja nakon terapije ili kure."],
-        ["3. Vodič po simptomima", "Spisak preporučenih laboratorijskih analiza, saveta za navike i prirodne podrške kada pacijent nema svež nalaz."],
-        ["4. Plan vežbi (Lokomotorni)", "Programi vežbi za kičmu i zglobove sa ilustracijama, doziranjem, merama opreza i crvenim zastavicama."],
-        ["5. Admin meni", "Upravljanje korisnicima, odobravanje uplata, dodela paketa/kredita, promena statusa i kompletan JSON izvoz/uvoz."],
+    paketi_rows = [
+        ["Naziv paketa", "Cena", "Obim i trajanje pristupa"],
+        [
+            "Pojedinačna analiza (1 kredit)",
+            "500 RSD",
+            "Jedna kompletna obrada laboratorijskog nalaza i generisanje PDF izveštaja.",
+        ],
+        [
+            "Mesečni pristup (30 dana)",
+            "2.800 RSD",
+            "Neograničen pristup svim modulima tokom 30 dana od dana aktivacije.",
+        ],
+        [
+            "Godišnji pristup (365 dana)",
+            "24.000 RSD",
+            "Neograničen pristup svim modulima tokom 365 dana od dana aktivacije.",
+        ],
     ]
-    tbl = Table(rows, colWidths=[48 * mm, 128 * mm])
-    tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2E7D32")),
+    tbl_paketi = Table(paketi_rows, colWidths=[56 * mm, 28 * mm, 94 * mm], repeatRows=1)
+    tbl_paketi.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B5E20")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), font_bold),
         ("FONTNAME", (0, 1), (-1, -1), font_name),
         ("FONTSIZE", (0, 0), (-1, -1), 8.8),
         ("LEADING", (0, 0), (-1, -1), 12),
         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F8E9")]),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("TOPPADDING", (0, 0), (-1, -1), 5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
-    story.append(tbl)
-    doc.build(story)
+    story.append(tbl_paketi)
+    story.append(Spacer(1, 5))
+    story.append(
+        Paragraph(
+            "<b>Postupak evidentiranja uplate:</b> Izaberite željeni paket i opciono unesite poziv na broj ili šifru uplate. "
+            "Skenirajte generisani <b>IPS NBS QR kod</b> svojom mBanking aplikacijom (ili prepišite prikazane instrukcije za plaćanje), "
+            "a zatim kliknite na <b>„Evidentiraj uplatu i zatraži aktivaciju paketa“</b> kako bi administrator odobrio pristup.",
+            st_body,
+        )
+    )
+
+    story.extend([
+        Paragraph("3. Bočni meni (Sidebar) — Podešavanje izveštaja i karton pacijenta", st_h2),
+        Paragraph(
+            "Levi bočni meni služi za brendiranje izveštaja, unos kliničkog nalaza lekara i upravljanje bazom pacijenata ustanove:",
+            st_body,
+        ),
+        Paragraph(
+            "• <b>Podaci o laboratoriji / ordinaciji (za PDF):</b> Unos ili izmena naziva, adrese i telefona ustanove, "
+            "kao i otpremanje loga ustanove (formati PNG, JPG, JPEG). Učitani logo trajno se čuva uz nalog i prikazuje na vrhu svakog PDF dokumenta.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>Lekarski izveštaj (Dijagnoza, Nalaz i Terapija):</b> Omogućava unos MKB-10 dijagnoze, objektivnog nalaza i "
+            "mišljenja lekara, spiska date terapije sa doziranjem i dodatne napomene. Klikom na „Sačuvaj dijagnozu, nalaz i terapiju u karton“ "
+            "podaci se trajno beleže u istoriju poseta izabranog pacijenta, nezavisno od toga da li se radi laboratorijska analiza.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>Baza pacijenata ustanove:</b> Omogućava brzu pretragu pacijenata po imenu, tegobama ili napomeni. "
+            "Izborom pacijenta automatski se učitavaju njegovi osnovni podaci, istorija lekarskih poseta (poslednjih 5) i prethodne "
+            "laboratorijske analize sa opcijom ponovnog učitavanja parametara jednim klikom.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>Podaci o pacijentu:</b> Unos imena i prezimena (opciono, za štampu u PDF-u), pola (obavezno polje radi preciznih "
+            "referentnih granica), godina starosti, visine (cm), težine (kg) i tegoba / lekova koje pacijent već koristi.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>Brze komande i rezervna kopija (JSON):</b> Dugme „Učitaj probni nalaz (brzi demo test)“ popunjava obrazac primerom nalaza; "
+            "dugme „Resetuj sve unete vrednosti“ čisti aktivnu sesiju; opcija „Rezervna kopija i oporavak moje baze (JSON)“ omogućava izvoz "
+            "celokupne baze ustanove i kartona u .json datoteku i njen kasniji oporavak.",
+            st_bullet,
+        ),
+        Paragraph("4. Glavni radni moduli aplikacije", st_h2),
+        Paragraph(
+            "Radni prostor podeljen je u pet preglednih kartica koje pokrivaju celokupan tok rada sa pacijentom:",
+            st_body,
+        ),
+        Paragraph("Kartica 1: Analiza laboratorijskog nalaza (LIS)", st_h3),
+        Paragraph("Centralni modul aplikacije sastoji se od dva koraka unosa i detaljnog prikaza rezultata:", st_body),
+        Paragraph(
+            "• <b>KORAK 1 — Automatsko učitavanje nalaza (OCR):</b> Otpremite jednu ili više strana laboratorijskog izveštaja u formatu "
+            "PDF, JPG, JPEG ili PNG. Ukoliko je uključena opcija „Koristi Gemini AI OCR za slike/PDF“, sistem vizuelno prepoznaje sekcije "
+            "nalaza i automatski popunjava odgovarajuća LIS polja, uz mogućnost ručne provere u tabeli i uvida u sirovi očitani tekst.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>KORAK 2 — Unos i provera parametara (LIS standard):</b> Parametri su organizovani u četiri celine: "
+            "<i>Hematologija</i>, <i>Biohemija</i>, <i>Hemijski pregled urina</i> i <i>Sediment urina</i>. Parametri koji nisu rađeni "
+            "ostavljaju se na vrednosti 0.00. Svako odstupanje od referentnog opsega odmah se označava crvenim upozorenjem ispod polja. "
+            "Nakon izbora režima ishrane (Standardni, Posni / biljni fokus ili Jednostavni / ekonomični obroci), kliknite na "
+            "<b>„POKRENI KOMPLETNU ANALIZU ZDRAVLJA“</b>.",
+            st_bullet,
+        ),
+        Paragraph("Prikaz rezultata i preuzimanje PDF izveštaja:", st_h3),
+    ])
+
+    rez_rows = [
+        ["Sekcija rezultata", "Sadržaj i funkcionalnost"],
+        [
+            "Tabelarni pregled i indeksi",
+            "Ukupan broj analiziranih parametara, broj odstupanja, predloženi datum kontrole, upozorenja na interakcije sa lekovima koje pacijent uzima i izračunati klinički indeksi (npr. BMI i dr.).",
+        ],
+        [
+            "Stručno i detaljno tumačenje",
+            "Korelacioni uvidi („velika slika“) i pojedinačno objašnjenje za svaki odstupajući parametar: šta predstavlja, značaj povišene ili snižene vrednosti, mogući uzroci i koraci za rešavanje.",
+        ],
+        [
+            "Personalizovane preporuke",
+            "Četiri zasebne podkartice: (1) Ishrana i saveti, (2) 7-dnevni jelovnik i spisak za kupovinu, (3) Lekovito bilje i čajni recepti i (4) Prirodni proizvodi.",
+        ],
+        [
+            "Informativne smernice",
+            "Pregled 24 kliničke oblasti sa dijetetskim suplementima i terapijskim grupama lekova relevantnim za uočena odstupanja.",
+        ],
+        [
+            "Prilagođeni PDF izveštaj",
+            "Odabirom željenih polja (checkbox) birate koje sekcije ulaze u dokument (svi parametri ili samo odstupanja, indeksi, tumačenja, jelovnik, smernice) i preuzimate ga klikom na „PREUZMI PRILAGOĐENI PDF IZVEŠTAJ“.",
+        ],
+        [
+            "Grafikon trenda",
+            "Kada se u sesiji urade dve ili više analiza, automatski se prikazuje grafikon kretanja izabranog parametra kroz vreme.",
+        ],
+    ]
+    tbl_rez = Table(rez_rows, colWidths=[52 * mm, 126 * mm], repeatRows=1)
+    tbl_rez.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1B5E20")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), font_bold),
+        ("FONTNAME", (0, 1), (-1, -1), font_name),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.6),
+        ("LEADING", (0, 0), (-1, -1), 11.8),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+    ]))
+    story.append(tbl_rez)
+    story.append(Spacer(1, 5))
+
+    story.extend([
+        Paragraph("Kartica 2: Uporedi stari i novi nalaz", st_h3),
+        Paragraph(
+            "Ovaj modul omogućava objektivno praćenje efekata terapije, promene ishrane ili primene prirodnih preparata:",
+            st_body,
+        ),
+        Paragraph(
+            "1. Otpremite stariji nalaz (pre kure ili terapije) i noviji nalaz (nakon terapije) u PDF, JPG ili PNG formatu.",
+            st_bullet,
+        ),
+        Paragraph("2. Kliknite na dugme <b>„UPOREDI DVA NALAZA“</b>.", st_bullet),
+        Paragraph(
+            "3. Aplikacija automatski uparuje zajedničke parametre iz oba dokumenta i generiše uporednu tabelu sa apsolutnom razlikom i procentom poboljšanja ili pogoršanja.",
+            st_bullet,
+        ),
+        Paragraph("Kartica 3: Vodič po simptomima", st_h3),
+        Paragraph(
+            "Namenjen je situacijama kada pacijent još uvek nema urađen laboratorijski nalaz. Izborom dominantne tegobe iz padajućeg menija "
+            "(npr. <i>Umor i pad energije</i>, <i>Zadržavanje tečnosti i opterećenje bubrega</i>, <i>Težina u stomaku i varenje</i>, "
+            "<i>Vrtoglavica</i> i dr.), aplikacija prikazuje stručnu napomenu, savete za svakodnevne navike, tačan spisak laboratorijskih "
+            "analiza koje treba uraditi, povezanu preporuku za vežbe i predlog prirodne podrške.",
+            st_body,
+        ),
+        Paragraph("Kartica 4: Plan vežbi (Lokomotorni aparat)", st_h3),
+        Paragraph(
+            "Sadrži ciljane rehabilitacione programe za tegobe kičmenog stuba i zglobova (npr. <i>Diskus hernija</i>, "
+            "<i>Stenoza spinalnog kanala</i>, išijas, vratni deo kičme, kukovi i kolena). Ako su tegobe unete u bočnom meniju, "
+            "program se predlaže automatski. Svaki plan jasno ističe pravila bezbednog izvođenja, crvene zastavice "
+            "(simptome koji zahtevaju hitan pregled lekara), pokrete koje treba izbegavati, kao i pojedinačne vežbe podeljene "
+            "po fazama oporavka sa doziranjem (serije i ponavljanja), opisom pokreta i šematskom ilustracijom.",
+            st_body,
+        ),
+        Paragraph("Kartica 5: Admin meni (Korisnici i pristup)", st_h3),
+        Paragraph(
+            "Zaštićeni upravljački panel namenjen administratoru sistema (pristup putem administratorske lozinke / PIN-a):",
+            st_body,
+        ),
+        Paragraph(
+            "• <b>Statistika sistema:</b> Pregled ukupnog broja korisnika, naloga na čekanju, odobrenih, blokiranih naloga i pristiglih zahteva za uplatu.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>Obrada uplata:</b> Odobravanje ili odbijanje evidentiranih uplata, pri čemu odobrenje automatski dodaje kredite ili produžava period pretplate ustanovi.",
+            st_bullet,
+        ),
+        Paragraph(
+            "• <b>Upravljanje nalozima i bazom:</b> Ručno kreiranje naloga ustanova, dodela paketa, promena statusa pristupa (approved, pending, blocked), brisanje naloga, kao i kompletan JSON izvoz i uvoz baze svih korisnika.",
+            st_bullet,
+        ),
+    ])
+
+    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
     return buf.getvalue()
 
 
@@ -1021,30 +1257,85 @@ st.markdown("""
     <p>Stručna laboratorijska procena (LIS referentne vrednosti), brendirani PDF izveštaji sa logom i kontaktom ustanove, napomene lekara/laboranta, zdravstveni indeksi, uporedni pregled nalaza i plan preporuka.</p>
 </div>
 """, unsafe_allow_html=True)
-with st.expander("📘 Korisničko uputstvo za aplikaciju (brzi vodič + PDF za preuzimanje)", expanded=False):
-    col_g1, col_g2 = st.columns([2.2, 1])
-    with col_g1:
+with st.expander("📘 Kompletno korisničko uputstvo za aplikaciju (vodič + PDF za preuzimanje)", expanded=False):
+    col_g_top1, col_g_top2 = st.columns([2.3, 1])
+    with col_g_top1:
         st.markdown(
-            """
-            - **1. Nalog i paketi:** Prijavite se ili kreirajte nalog ustanove na vrhu stranice, izaberite paket (*500 RSD / 1 analiza*, *2.800 RSD / 30 dana* ili *24.000 RSD / 365 dana*), uplatite putem IPS QR koda i zatražite aktivaciju.
-            - **2. Bočni meni i karton:** Unesite podatke i logo ustanove za PDF, podatke o pacijentu, lekarsku dijagnozu, nalaz i terapiju, pretražujte istoriju pacijenata i čuvajte JSON rezervnu kopiju.
-            - **3. Analiza nalaza (LIS):** Otpremite PDF/fotografiju nalaza (OCR) ili unesite parametre ručno u **Koraku 2**, pokrenite analizu i preuzmite prilagođeni PDF izveštaj.
-            - **4. Ostali režimi:** Koristite kartice **Uporedi stari i novi nalaz**, **Vodič po simptomima**, **Plan vežbi (Lokomotorni aparat)** i **Admin meni**.
-            """
+            "**ANALIZA ZDRAVLJA PRO** — Kompletno uputstvo za rad u aplikaciji za laboratorije, poliklinike, ordinacije i stručne saradnike. "
+            "*Napomena: Svi rezultati, tumačenja, jelovnici i vežbe imaju informativno-edukativni karakter i ne zamenjuju pregled lekara.*"
         )
-    with col_g2:
+    with col_g_top2:
         try:
             _uputstvo_pdf_bytes = _generisi_korisnicko_uputstvo_pdf()
             st.download_button(
-                label="📥 Preuzmi uputstvo (PDF)",
+                label="📥 Preuzmi kompletno uputstvo (PDF)",
                 data=_uputstvo_pdf_bytes,
-                file_name="Uputstvo_Analiza_Zdravlja_Pro.pdf",
+                file_name="Korisnicko_uputstvo_ANALIZA_ZDRAVLJA_PRO.pdf",
                 mime="application/pdf",
+                type="primary",
                 use_container_width=True,
                 key="dl_korisnicko_uputstvo_pdf",
             )
         except Exception as _err_uputstvo:
-            st.caption(f"PDF uputstvo trenutno nije dostupno: {_err_uputstvo}")
+            st.error(f"PDF uputstvo trenutno nije dostupno: {_err_uputstvo}")
+
+    u_tab1, u_tab2, u_tab3, u_tab4 = st.tabs([
+        "1️⃣ Nalog i paketi",
+        "2️⃣ Bočni meni i karton",
+        "3️⃣ Analiza nalaza (LIS)",
+        "4️⃣ Ostale kartice (2–5)",
+    ])
+
+    with u_tab1:
+        st.markdown(
+            """
+            **A. Nalog ustanove (leva strana gornjeg panela):**
+            1. **Kreiranje novog naloga:** Unesite naziv laboratorije/ordinacije, e-mail, lozinku (min. 6 karaktera), adresu i telefon, pa kliknite na **Kreiraj nalog** (status je *Na čekanju odobrenja* dok ga administrator ne aktivira).
+            2. **Prijava na postojeći nalog:** Unesite registrovani e-mail i lozinku u kartici **„Prijava na nalog“**.
+            3. **Izmena podataka ustanove:** U padajućem meniju **„Izmeni podatke ustanove za PDF“** možete u svakom trenutku ažurirati naziv, adresu i telefon za zaglavlje izveštaja.
+
+            **B. Paketi pristupa i IPS QR plaćanje (desna strana gornjeg panela):**
+            - **Pojedinačna analiza (1 kredit) — 500 RSD:** Jedna kompletna obrada laboratorijskog nalaza i generisanje PDF izveštaja.
+            - **Mesečni pristup (30 dana) — 2.800 RSD:** Neograničen pristup svim modulima tokom 30 dana od aktivacije.
+            - **Godišnji pristup (365 dana) — 24.000 RSD:** Neograničen pristup svim modulima tokom 365 dana od aktivacije.
+            - **Evidentiranje uplate:** Izaberite paket, skenirajte **IPS NBS QR kod** u mBanking aplikaciji (ili prepišite podatke) i kliknite na **„Evidentiraj uplatu i zatraži aktivaciju paketa“**.
+            """
+        )
+
+    with u_tab2:
+        st.markdown(
+            """
+            - **Podaci o laboratoriji / ordinaciji (za PDF):** Unos naziva, adrese, telefona i otpremanje loga (`PNG`, `JPG`, `JPEG`) koji se trajno čuva uz nalog i prikazuje na vrhu svakog PDF izveštaja.
+            - **Lekarski izveštaj (Dijagnoza, Nalaz i Terapija):** Unos MKB-10 dijagnoze, objektivnog nalaza i mišljenja lekara, spiska terapije sa doziranjem i napomene. Dugme **„Sačuvaj dijagnozu, nalaz i terapiju u karton“** trajno beleži pregled u istoriju pacijenta.
+            - **Baza pacijenata ustanove:** Pretraga po imenu, tegobama ili napomeni; učitavanje osnovnih podataka, poslednjih 5 lekarskih poseta i prethodnih analiza jednim klikom.
+            - **Podaci o pacijentu:** Ime i prezime (za PDF), **pol** (obavezno zbog referentnih vrednosti), godine starosti, visina (cm), težina (kg) i tegobe/lekovi koje pacijent uzima.
+            - **Brze komande i rezervna kopija (JSON):** *Učitaj probni nalaz (brzi demo test)*, *Resetuj sve unete vrednosti* i *Rezervna kopija i oporavak moje baze (JSON)* za izvoz/uvoz celokupne baze ustanove i pacijenata.
+            """
+        )
+
+    with u_tab3:
+        st.markdown(
+            """
+            - **KORAK 1 — Automatsko učitavanje nalaza (OCR):** Otpremite jednu ili više strana nalaza (`PDF`, `JPG`, `JPEG`, `PNG`). Uz uključenu opciju **„Koristi Gemini AI OCR za slike/PDF“** aplikacija automatski prepoznaje sekcije i popunjava LIS polja, uz tabelu za ručnu korekciju i pregled sirovog teksta.
+            - **KORAK 2 — Unos i provera parametara (LIS standard):** Četiri celine (*Hematologija*, *Biohemija*, *Hemijski pregled urina*, *Sediment urina*). Nerađeni parametri ostaju `0.00`, dok svako odstupanje dobija crveno upozorenje. Izaberite režim ishrane i kliknite na **„POKRENI KOMPLETNU ANALIZU ZDRAVLJA“**.
+            - **Prikaz rezultata i PDF izveštaj:**
+              - *Tabelarni pregled i indeksi:* Ukupno parametara, broj odstupanja, datum kontrole, interakcije sa lekovima i klinički indeksi (BMI i dr.).
+              - *Stručno i detaljno tumačenje:* Korelacioni uvidi („velika slika“) i objašnjenje svakog odstupajućeg parametra (šta predstavlja, značaj odstupanja, uzroci, rešavanje).
+              - *Personalizovane preporuke:* 4 podkartice (*Ishrana i saveti*, *7-dnevni jelovnik i kupovina*, *Lekovito bilje i recepti*, *Prirodni proizvodi*).
+              - *Informativne smernice:* 24 kliničke oblasti sa dijetetskim suplementima i terapijskim grupama lekova.
+              - *Prilagođeni PDF izveštaj i Grafikon trenda:* Izbor sekcija putem checkbox polja pre preuzimanja PDF-a, kao i grafikon kretanja parametara kada postoje dve ili više analiza u sesiji.
+            """
+        )
+
+    with u_tab4:
+        st.markdown(
+            """
+            - **Kartica 2 — Uporedi stari i novi nalaz:** Otpremite stariji i noviji nalaz (`PDF`, `JPG`, `PNG`) i kliknite na **„UPOREDI DVA NALAZA“** za tabelarni prikaz apsolutnih razlika i procenta poboljšanja/pogoršanja.
+            - **Kartica 3 — Vodič po simptomima:** Izbor dominantne tegobe kada pacijent nema svež nalaz — prikazuje stručnu napomenu, savete za navike, spisak potrebnih analiza, preporuku za vežbe i prirodnu podršku.
+            - **Kartica 4 — Plan vežbi (Lokomotorni aparat):** Rehabilitacioni programi (diskus hernija, stenoza, išijas, vrat, kukovi/kolena) sa pravilima izvođenja, crvenim zastavicama, pokretima koje treba izbegavati, doziranjem po fazama i ilustracijama.
+            - **Kartica 5 — Admin meni (Korisnici i pristup):** Zaštićeni panel (PIN/lozinka) sa statistikom sistema, odobravanjem/odbijanjem uplata, ručnim kreiranjem naloga, promenom statusa (`approved`, `pending`, `blocked`) i kompletnim JSON izvozom/uvozom baze.
+            """
+        )
 
 ustanova_iz_naloga = prikazi_pro_nalog_i_pakete_ui() or {}
 akt_email_za_profil = str(ustanova_iz_naloga.get("email") or "").strip().lower()
