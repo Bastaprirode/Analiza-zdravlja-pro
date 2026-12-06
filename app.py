@@ -875,12 +875,175 @@ def stilizuj_red_odstupanja(row):
     return [""] * len(row)
 
 
+def _generisi_korisnicko_uputstvo_pdf() -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    font_name = "Helvetica"
+    font_bold = "Helvetica-Bold"
+    for cand_reg, cand_bold in [
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    ]:
+        if os.path.exists(cand_reg) and os.path.exists(cand_bold):
+            try:
+                pdfmetrics.registerFont(TTFont("AppSans", cand_reg))
+                pdfmetrics.registerFont(TTFont("AppSans-Bold", cand_bold))
+                font_name = "AppSans"
+                font_bold = "AppSans-Bold"
+                break
+            except Exception:
+                pass
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=16 * mm,
+        bottomMargin=16 * mm,
+        title="Uputstvo za koriscenje - Analiza zdravlja pro",
+    )
+    styles = getSampleStyleSheet()
+    st_title = ParagraphStyle(
+        "DocTitle",
+        parent=styles["Title"],
+        fontName=font_bold,
+        fontSize=17,
+        leading=22,
+        textColor=colors.HexColor("#1B5E20"),
+        spaceAfter=4,
+    )
+    st_sub = ParagraphStyle(
+        "DocSub",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=9.5,
+        leading=13,
+        textColor=colors.HexColor("#37474F"),
+        spaceAfter=10,
+    )
+    st_h2 = ParagraphStyle(
+        "DocH2",
+        parent=styles["Heading2"],
+        fontName=font_bold,
+        fontSize=12.5,
+        leading=16,
+        textColor=colors.HexColor("#1B5E20"),
+        spaceBefore=10,
+        spaceAfter=4,
+    )
+    st_body = ParagraphStyle(
+        "DocBody",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=9.5,
+        leading=13.5,
+        textColor=colors.HexColor("#1E293B"),
+        spaceAfter=4,
+    )
+    st_note = ParagraphStyle(
+        "DocNote",
+        parent=styles["Normal"],
+        fontName=font_name,
+        fontSize=8.8,
+        leading=12.5,
+        textColor=colors.HexColor("#5D4037"),
+        backColor=colors.HexColor("#FFF8E1"),
+        borderPadding=6,
+        spaceBefore=4,
+        spaceAfter=8,
+    )
+
+    story = [
+        Paragraph("ANALIZA ZDRAVLJA PRO — Korisničko uputstvo", st_title),
+        Paragraph("Vodič za laboratorije, poliklinike, lekarske ordinacije i stručne saradnike", st_sub),
+        Paragraph(
+            "Napomena: Rezultati, tumačenja, jelovnici i predlozi vežbi imaju informativno-edukativni karakter "
+            "i ne zamenjuju zvaničnu medicinsku dijagnozu niti odluku ordinirajućeg lekara.",
+            st_note,
+        ),
+        Paragraph("1. Nalog ustanove, paketi i IPS QR plaćanje", st_h2),
+        Paragraph(
+            "Na vrhu aplikacije prijavljujete se na nalog ustanove ili kreirate novi nalog. "
+            "Dostupni su paketi: Pojedinačna analiza (500 RSD — 1 kredit), Mesečni pristup (2.800 RSD — 30 dana) "
+            "i Godišnji pristup (24.000 RSD — 365 dana). Uplata se vrši skeniranjem IPS QR koda ili ručno, "
+            "uz evidentiranje zahteva za aktivaciju.",
+            st_body,
+        ),
+        Paragraph("2. Bočni meni (Sidebar) i karton pacijenta", st_h2),
+        Paragraph(
+            "U bočnom meniju podešavate naziv, adresu, telefon i logo ustanove za PDF, unosite dijagnozu (MKB-10), "
+            "nalaz/mišljenje i terapiju lekara, pretražujete bazu pacijenata i istoriju poseta/analiza, "
+            "unesite podatke o pacijentu (pol, godine, visina, težina, tegobe/lekovi) i radite JSON izvoz/uvoz baze.",
+            st_body,
+        ),
+        Paragraph("3. Glavni režimi rada aplikacije", st_h2),
+    ]
+
+    rows = [
+        ["Kartica / Režim", "Glavne mogućnosti"],
+        ["1. Analiza nalaza (LIS)", "OCR učitavanje PDF/slika, unos po LIS sekcijama, provera odstupanja, indeksi, tumačenja, jelovnik/bilje/suplementi, prilagođeni PDF i grafikon trenda."],
+        ["2. Uporedi dva nalaza", "Poređenje starijeg i novijeg nalaza radi praćenja promena i procenta poboljšanja nakon terapije ili kure."],
+        ["3. Vodič po simptomima", "Spisak preporučenih laboratorijskih analiza, saveta za navike i prirodne podrške kada pacijent nema svež nalaz."],
+        ["4. Plan vežbi (Lokomotorni)", "Programi vežbi za kičmu i zglobove sa ilustracijama, doziranjem, merama opreza i crvenim zastavicama."],
+        ["5. Admin meni", "Upravljanje korisnicima, odobravanje uplata, dodela paketa/kredita, promena statusa i kompletan JSON izvoz/uvoz."],
+    ]
+    tbl = Table(rows, colWidths=[48 * mm, 128 * mm])
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2E7D32")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), font_bold),
+        ("FONTNAME", (0, 1), (-1, -1), font_name),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.8),
+        ("LEADING", (0, 0), (-1, -1), 12),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(tbl)
+    doc.build(story)
+    return buf.getvalue()
+
+
 st.markdown("""
 <div class="main-header">
     <h1>🏥 ANALIZA ZDRAVLJA PRO – Platforma za laboratorije i lekarske ordinacije</h1>
     <p>Stručna laboratorijska procena (LIS referentne vrednosti), brendirani PDF izveštaji sa logom i kontaktom ustanove, napomene lekara/laboranta, zdravstveni indeksi, uporedni pregled nalaza i plan preporuka.</p>
 </div>
 """, unsafe_allow_html=True)
+with st.expander("📘 Korisničko uputstvo za aplikaciju (brzi vodič + PDF za preuzimanje)", expanded=False):
+    col_g1, col_g2 = st.columns([2.2, 1])
+    with col_g1:
+        st.markdown(
+            """
+            - **1. Nalog i paketi:** Prijavite se ili kreirajte nalog ustanove na vrhu stranice, izaberite paket (*500 RSD / 1 analiza*, *2.800 RSD / 30 dana* ili *24.000 RSD / 365 dana*), uplatite putem IPS QR koda i zatražite aktivaciju.
+            - **2. Bočni meni i karton:** Unesite podatke i logo ustanove za PDF, podatke o pacijentu, lekarsku dijagnozu, nalaz i terapiju, pretražujte istoriju pacijenata i čuvajte JSON rezervnu kopiju.
+            - **3. Analiza nalaza (LIS):** Otpremite PDF/fotografiju nalaza (OCR) ili unesite parametre ručno u **Koraku 2**, pokrenite analizu i preuzmite prilagođeni PDF izveštaj.
+            - **4. Ostali režimi:** Koristite kartice **Uporedi stari i novi nalaz**, **Vodič po simptomima**, **Plan vežbi (Lokomotorni aparat)** i **Admin meni**.
+            """
+        )
+    with col_g2:
+        try:
+            _uputstvo_pdf_bytes = _generisi_korisnicko_uputstvo_pdf()
+            st.download_button(
+                label="📥 Preuzmi uputstvo (PDF)",
+                data=_uputstvo_pdf_bytes,
+                file_name="Uputstvo_Analiza_Zdravlja_Pro.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+                key="dl_korisnicko_uputstvo_pdf",
+            )
+        except Exception as _err_uputstvo:
+            st.caption(f"PDF uputstvo trenutno nije dostupno: {_err_uputstvo}")
 
 ustanova_iz_naloga = prikazi_pro_nalog_i_pakete_ui() or {}
 akt_email_za_profil = str(ustanova_iz_naloga.get("email") or "").strip().lower()
